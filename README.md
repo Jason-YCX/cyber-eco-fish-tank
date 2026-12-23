@@ -2,6 +2,8 @@
 
 一个用 Three.js 做的互动淡水鱼缸。在客厅里观察鱼群和昼夜光线，也可以喂鱼、移动水草和石头、调整底床。
 
+原创代码采用 [MIT 许可](LICENSE)。**默认鱼缸含不可商用的 Tripo 黄虎石模型**，商用前请先阅读[素材授权说明](#开源协议与素材授权)。
+
 ![加载页的水下特写，含黄虎石、草毯和宝莲灯](assets/aquarium-loading.jpg)
 
 *上图是用 ImageGen 制作的加载页素材。*
@@ -76,3 +78,23 @@ node tools/pack_asset.mjs fish.glb --kind fish --id amber --label 琥珀鱼 --le
 第三方素材的署名、许可及加工说明以各目录的记录为准。
 
 [鱼类](assets/fish/SOURCES.md) · [水草](assets/plants/SOURCES.md) · [石材](assets/stone/SOURCES.md) · [底砂](assets/substrate/SOURCES.md) · [客厅材质](assets/living-room-textures/SOURCES.md) · [Three.js 许可](vendor/LICENSE-three.txt)
+
+## 开源协议与素材授权
+
+**原创代码**采用 [MIT 许可](LICENSE)，允许使用、修改、分发和商用。分发代码副本或其中的重要部分时，请保留版权声明和许可声明。
+
+**模型、贴图、照片、插画及其衍生素材**不在本项目的 MIT 授权范围内，包括打包进 JavaScript 的素材数据。各项素材的许可、署名及加工记录见[素材来源](#素材来源)。未明确授权的素材，请先取得许可再使用。
+
+**第三方依赖**遵循各自的许可。随项目分发的依赖及其许可文件见 [vendor/](vendor/)。
+
+### Tripo 黄虎石不可商用
+
+[黄虎石原始模型](assets/stone/tripo/ohko-h25.glb)由 Tripo Studio H2.5 免费版生成。根据 [Tripo 免费版授权说明](https://www.tripo3d.ai/help/billing/free-plan-features-and-trial-information)，免费版生成的模型不可商用。该限制涉及原始模型及以下三个版本。
+
+| 素材名称 | 清单 ID | 在项目中的用途 |
+| --- | --- | --- |
+| Tripo 黄虎石 · 初版 | `tripoOhko` | 原始模型的运行版 |
+| Tripo 黄虎石 · 风化 | `tripoOhkoWeathered` | 默认鱼缸使用的风化版 |
+| 黄虎石 · 小景 | `ohko-compact` | 上方打包示例生成的精简版 |
+
+**商用前请移除或替换上述模型及其衍生资源，或另行取得覆盖这些模型的商业授权。** 请同时检查默认场景、物品抽屉和发布包中的内联数据。清单中另有一款名为“黄虎石”的模型（`dragon`），其来源和使用条件见[石材记录](assets/stone/SOURCES.md)。
