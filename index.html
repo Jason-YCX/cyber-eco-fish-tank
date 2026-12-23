@@ -4,18 +4,20 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>生态鱼缸</title>
+    <link rel="icon" href="data:,">
     <link rel="preload" as="image" href="assets/aquarium-loading.jpg">
     <link rel="stylesheet" href="styles.css">
     <script defer src="vendor/three.min.js"></script>
     <script defer src="vendor/gltf-loader.min.js"></script>
+    <script defer src="vendor/meshopt_decoder.js"></script>
+    <script defer src="vendor/ktx2-loader.min.js"></script>
+    <script defer src="assets/catalog/builtin.js"></script>
+    <script defer src="asset-registry.js"></script>
     <script defer src="aquarium-layout.js"></script>
     <script defer src="sand-physics.js"></script>
-    <script defer src="assets/substrate/substrate-scans.js"></script>
-    <script defer src="assets/substrate/river-detail.js"></script>
     <script defer src="sand-material.js"></script>
     <script defer src="substrate-grains.js"></script>
     <script defer src="sediment-suspension.js"></script>
-    <script defer src="assets/stone/stone-scan-data.js"></script>
     <script defer src="assets/stone/carbis-pebble.js"></script>
     <script defer src="assets/stone/measured-specimens.js"></script>
     <script defer src="assets/stone/rock-surfaces.js"></script>
@@ -24,21 +26,26 @@
     <script defer src="stone-model.js"></script>
     <script defer src="assets/plants/leaf-photo-data.js"></script>
     <script defer src="plant-model.js"></script>
+    <script defer src="plant-instances.js"></script>
     <script defer src="fish-motion.js"></script>
     <script defer src="assets/fish/fish-photo-data.js"></script>
     <script defer src="fish-species.js"></script>
     <script defer src="fish-models.js"></script>
     <script defer src="fish-food.js"></script>
-    <script defer src="assets/living-room-v4/living-room-data.js"></script>
     <script defer src="assets/living-room-v4/room-grain.js"></script>
     <script defer src="living-room-model.js"></script>
+    <script defer src="room-batches.js"></script>
+    <script defer src="catalog-decor.js"></script>
     <script defer src="room-daylight.js"></script>
     <script defer src="aquarium-daylight.js"></script>
+    <script defer src="aquarium-ibl.js"></script>
     <script defer src="aquarium-glass.js"></script>
     <script defer src="aquarium-water.js"></script>
+    <script defer src="assets/water/caustic-lut.js"></script>
     <script defer src="aquarium-caustics.js"></script>
     <script defer src="aquarium-aeration.js"></script>
     <script defer src="aquarium-decor.js"></script>
+    <script defer src="quality-config.js"></script>
     <script defer src="scene.js"></script>
     <script defer src="placement.js"></script>
     <script defer src="stock-preview.js"></script>
@@ -72,6 +79,13 @@
             <div class="drawer-utilities">
               <button type="button" class="drawer-utility" data-tool="feed">喂食</button>
               <button type="button" class="drawer-utility" id="lighting-toggle" aria-expanded="false" aria-controls="lighting-panel">光影</button>
+              <button type="button" class="drawer-utility" id="quality-toggle" aria-expanded="false" aria-controls="quality-panel">画质 · 自动</button>
+            </div>
+            <div class="lighting-actions" id="quality-panel" role="group" aria-label="画质" hidden style="margin-top: 8px">
+              <button type="button" data-quality="high">高</button>
+              <button type="button" data-quality="medium">标准</button>
+              <button type="button" data-quality="low">流畅</button>
+              <button type="button" data-quality="auto">自动</button>
             </div>
             <p id="stock-status" role="status"></p>
             <section id="lighting-panel" class="lighting-panel" aria-label="昼夜光影" hidden>

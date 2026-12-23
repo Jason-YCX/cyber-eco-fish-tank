@@ -130,6 +130,13 @@
 
   window.createAquariumSandMaterial = function (type = 'original') {
     if (cached.has(type)) return cached.get(type);
+    const preset = window.aquariumAssets?.get('substrate', type);
+    if (preset?.base && Object.hasOwn(beds, preset.base) && preset.base !== type) {
+      const parent = window.createAquariumSandMaterial(preset.base);
+      const surface = { ...parent, tint: preset.tint };
+      if (!parent.loaded) surface.ready = parent.ready.then(() => Object.assign(surface, parent, { tint: preset.tint }));
+      return surface;
+    }
     const bed = beds[type];
     if (!Object.hasOwn(beds, type)) throw new RangeError('未知底床 ' + type);
     const palette = bed.colors?.map(([r, g, b]) => new THREE.Color((r << 16) | (g << 8) | b));

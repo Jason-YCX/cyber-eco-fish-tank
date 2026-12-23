@@ -11,6 +11,11 @@ function createAquariumPlacement({ camera, sand, decor }) {
   function cast(pointer, tool) {
     while (indexed < decor.items.length) {
       const item = decor.items[indexed++];
+      if (item.syncInstance) {
+        owners.set(item.object, item);
+        meshes.push(item.object);
+        continue;
+      }
       item.object.traverseVisible((mesh) => {
         if (!mesh.isMesh || !mesh.material.visible) return;
         owners.set(mesh, item);

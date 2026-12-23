@@ -1,21 +1,55 @@
+function createPerfMonitor({ renderer, quality, frameStats }) {
+  const hud = document.createElement('pre');
+  hud.id = 'aquarium-perf';
+  hud.style.cssText = `position:absolute;left:max(8px,env(safe-area-inset-left));top:max(8px,env(safe-area-inset-top));
+    margin:0;padding:8px 10px;border-radius:6px;background:#061417c9;color:#e4fff8;
+    pointer-events:none;user-select:none;font:12px/1.45 ui-monospace,monospace`;
+  renderer.domElement.after(hud);
+  let elapsed = 0;
+  let frames = 0;
+  let snapshot;
+  Object.defineProperty(window, '__aquariumPerf', { get: () => snapshot });
+
+  function publish() {
+    const { width, height } = renderer.domElement;
+    const { tier, mode, drsEnabled, drsScale } = quality;
+    const { calls, triangles } = renderer.info.render;
+    const { passes, calls: frameCalls, triangles: frameTriangles } = frameStats;
+    const dpr = renderer.getPixelRatio();
+    const avgMs = frames ? elapsed / frames : 0;
+    const fps = avgMs ? 1000 / avgMs : 0;
+    snapshot = Object.freeze({ fps, avgMs, calls, triangles, dpr, width, height, tier, mode,
+      drsEnabled, drsScale, passes, frameCalls, frameTriangles });
+    hud.textContent = [
+      `FPS ${fps.toFixed(1)}   Avg ms ${avgMs.toFixed(2)}`,
+      `Draw Calls ${calls}   Triangles ${triangles.toLocaleString()}`,
+      `Frame ${frameCalls} calls / ${passes} passes`,
+      `DPR ${dpr.toFixed(2)}   Buffer ${width}×${height}`,
+      `Tier ${tier}   DRS ${drsEnabled ? Math.round(drsScale * 100) + '%' : 'off'}`,
+    ].join('\n');
+    frames = elapsed = 0;
+  }
+  publish();
+  return function sample(frameMs) {
+    if (frameMs <= 0) return;
+    frames++;
+    elapsed += frameMs;
+    if (elapsed >= 500) publish();
+  };
+}
+
 async function startAquarium(canvas, toolToggle, toolMenu) {
   const previewParams = new URLSearchParams(window.location.search);
   const preview = previewParams.get('preview');
   const ecosystem = preview === 'ecosystem' || (preview === null && !previewParams.has('substrate'));
-  const tank = createAquariumScene(canvas, { ecosystem });
+  const perf = previewParams.get('perf') === '1';
+  const [catalog] = await Promise.all([aquariumAssets.init(), loadAquariumFishSkin()]);
+  if (!ecosystem) await aquariumAssets.ensure('stone', 'original');
+  const tank = createAquariumScene(canvas, { ecosystem, perf });
   await tank.ready;
   tank.resize();
   const { camera, setMarker } = tank;
   const placement = createAquariumPlacement(tank);
-  const catalog = {
-    plant: [['monteCarlo', '趴地矮珍珠'], ['bladderwort', '挖耳草'], ['hornwort', '金鱼藻'], ['tigerVallisneria', '虎纹苦草'], ['redRootFloater', '红根浮萍'], ['original', '阔叶水草']],
-    stone: [
-      ['dragon', '黄虎石'], ['tripoOhkoWeathered', 'Tripo 黄虎石 · 风化'], ['tripoOhko', 'Tripo 黄虎石 · 初版'],
-      ['slate', '红瓦石'], ['river', '圆溪石'], ['original', '原景岩石'],
-    ],
-    sand: [['original', '原色细砂'], ['soil', '黑褐草泥'], ['redSand', '暖红砂'], ['gravel', '杂色河砾']],
-    fish: [['guppy', '孔雀鱼'], ['pandaCory', '熊猫鼠鱼'], ['otocinclus', '小精灵鱼'], ['cardinal', '宝莲灯']],
-  };
   const previews = createStockPreviews(tank);
   const stockGrid = document.querySelector('#stock-grid');
   const stockStatus = document.querySelector('#stock-status');
@@ -31,6 +65,9 @@ async function startAquarium(canvas, toolToggle, toolMenu) {
   const lightingLabel = document.querySelector('#lighting-label');
   const lightingLocal = document.querySelector('#lighting-local');
   const lightingPreview = document.querySelector('#lighting-preview');
+  const qualityToggle = document.querySelector('#quality-toggle');
+  const qualityPanel = document.querySelector('#quality-panel');
+  const qualityButtons = [...qualityPanel.querySelectorAll('[data-quality]')];
   const sandHeightPerPixel = 0.00065;
   const dragThreshold = 5;
   let activeTool = null;
@@ -58,6 +95,22 @@ async function startAquarium(canvas, toolToggle, toolMenu) {
     if (preview === 'ecosystem') tank.setLightingHour(11);
   }
   tank.render();
+  const samplePerf = perf ? createPerfMonitor(tank) : null;
+
+  function syncQualityButtons() {
+    for (const button of qualityButtons) {
+      const selected = button.dataset.quality === tank.quality.mode;
+      button.setAttribute('aria-pressed', String(selected));
+      if (selected) qualityToggle.textContent = '画质 · ' + button.textContent;
+    }
+  }
+
+  function setQualityPanelOpen(open) {
+    if (open) setLightingPanelOpen(false);
+    qualityPanel.hidden = !open;
+    qualityToggle.setAttribute('aria-expanded', String(open));
+  }
+  syncQualityButtons();
 
   function syncLightingPanel() {
     if (lightingPanel.hidden) return;
@@ -79,6 +132,7 @@ async function startAquarium(canvas, toolToggle, toolMenu) {
   }
 
   function setLightingPanelOpen(open) {
+    if (open) setQualityPanelOpen(false);
     lightingPanel.hidden = !open;
     lightingToggle.setAttribute('aria-expanded', String(open));
     toolMenu.classList.toggle('lighting-open', open);
@@ -109,6 +163,7 @@ async function startAquarium(canvas, toolToggle, toolMenu) {
     category = next;
     editOnClose = null;
     setCanvasTool(next);
+    setQualityPanelOpen(false);
     setLightingPanelOpen(false);
     stockStatus.textContent = '';
     for (const button of categoryButtons) {
@@ -162,6 +217,7 @@ async function startAquarium(canvas, toolToggle, toolMenu) {
       drawerClose.focus({ preventScroll: true });
     } else {
       previews.hide();
+      setQualityPanelOpen(false);
       setLightingPanelOpen(false);
       setCanvasTool(tool);
       editOnClose = null;
@@ -229,7 +285,9 @@ async function startAquarium(canvas, toolToggle, toolMenu) {
       const { object } = gesture.item;
       object.position.copy(startPosition);
       object.quaternion.copy(startRotation);
+      object.scale.y = gesture.startScaleY;
       object.updateMatrixWorld(true);
+      gesture.item.syncInstance?.();
       tank.decor.onChange();
     } else if (kind === 'stone') {
       tank.updateSandObstacle();
@@ -289,6 +347,13 @@ async function startAquarium(canvas, toolToggle, toolMenu) {
     toolToggle.focus({ preventScroll: true });
   });
   lightingToggle.addEventListener('click', () => setLightingPanelOpen(lightingPanel.hidden));
+  qualityToggle.addEventListener('click', () => setQualityPanelOpen(qualityPanel.hidden));
+  for (const button of qualityButtons) {
+    button.addEventListener('click', () => {
+      tank.quality.setMode(button.dataset.quality);
+      syncQualityButtons();
+    });
+  }
   stockGrid.addEventListener('click', async (event) => {
     const button = event.target.closest('.stock-add');
     if (!button) return;
@@ -311,13 +376,24 @@ async function startAquarium(canvas, toolToggle, toolMenu) {
       }
       return;
     }
-    const added = category === 'fish' ? tank.addFish(type) : tank.addDecor(category, type);
-    if (added) {
-      editOnClose = category === 'fish' ? null : category;
-      stockStatus.textContent = label + '已入缸';
-      previews.refresh(type);
-    } else {
-      stockStatus.textContent = '缸内没有合适的空位';
+    const kind = category;
+    button.disabled = true;
+    try {
+      await aquariumAssets.ensure(kind, type);
+      if (!button.isConnected || toolMenu.hidden || category !== kind) return;
+      const added = kind === 'fish' ? tank.addFish(type) : tank.addDecor(kind, type);
+      if (added) {
+        editOnClose = kind === 'fish' ? null : kind;
+        stockStatus.textContent = label + '已入缸';
+        previews.refresh(type);
+      } else {
+        stockStatus.textContent = '缸内没有合适的空位';
+      }
+    } catch (error) {
+      if (button.isConnected) stockStatus.textContent = label + '载入失败，请重试';
+      console.error(error);
+    } finally {
+      button.disabled = false;
     }
   });
   lightingTime.addEventListener('input', () => {
@@ -350,7 +426,7 @@ async function startAquarium(canvas, toolToggle, toolMenu) {
   canvas.addEventListener('pointerdown', (event) => {
     if (event.button !== 0) return;
     if (!toolMenu.hidden) {
-      const tool = lightingPanel.hidden && modeHints[category] ? category : editOnClose;
+      const tool = lightingPanel.hidden && qualityPanel.hidden && modeHints[category] ? category : editOnClose;
       setMenuOpen(false, tool);
     }
     const current = sample(event);
@@ -397,6 +473,7 @@ async function startAquarium(canvas, toolToggle, toolMenu) {
       const projected = anchor.project(camera);
       const grabOffset = new THREE.Vector2(projected.x, projected.y).sub(pointer);
       gesture.startPosition = object.position.clone();
+      gesture.startScaleY = object.scale.y;
       gesture.startRotation = object.quaternion.clone();
       gesture.grabOffset = grabOffset;
       gesture.lastSample = null;
@@ -459,6 +536,7 @@ async function startAquarium(canvas, toolToggle, toolMenu) {
 
   const observer = new ResizeObserver(resize);
   observer.observe(canvas);
+  document.addEventListener('visibilitychange', () => { previousFrameTime = null; });
 
   function frame(time) {
     const frameSeconds = previousFrameTime === null ? 0 : Math.max(0, (time - previousFrameTime) * 0.001);
@@ -473,12 +551,16 @@ async function startAquarium(canvas, toolToggle, toolMenu) {
     if ((!gesture || gesture.kind === 'camera' || gesture.kind === 'pinch') && tank.settleSand(frameSeconds)) {
       seatObjects();
     }
+    tank.quality.updateFrameTime(frameSeconds * 1000);
     tank.render(time * 0.001, frameSeconds);
+    samplePerf?.(frameSeconds * 1000);
     syncLightingPanel();
     requestAnimationFrame(frame);
   }
 
-  requestAnimationFrame(frame);
+  // The first rAF timestamp can predate the initial shader compilation.
+  // Start timing after that frame so loading time cannot lower the resolution.
+  requestAnimationFrame(() => requestAnimationFrame(frame));
 }
 
 async function showAquarium() {

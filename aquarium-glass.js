@@ -1,6 +1,6 @@
 function createAquariumGlass({
   scene, width, height, depth, thickness, waterLevel, sceneColor, sceneDepth, lighting,
-  refractionStrength = { value: 1 },
+  refractionStrength = { value: 1 }, useRefractionMap = { value: 1 },
 }) {
   const group = new THREE.Group();
   group.name = 'AquariumGlass';
@@ -71,6 +71,7 @@ function createAquariumGlass({
       waterLevel: { value: waterLevel },
       innerHalfSize: { value: new THREE.Vector2(width * 0.5 - thickness, depth * 0.5 - thickness) },
       refractionStrength,
+      uUseRefractionMap: useRefractionMap,
     },
     fragmentShader: `
       ${shading}
@@ -82,6 +83,7 @@ function createAquariumGlass({
       uniform float waterLevel;
       uniform vec2 innerHalfSize;
       uniform float refractionStrength;
+      uniform float uUseRefractionMap;
 
       float viewDistance(float depth) {
         float nearPlane = depthRange.x;
@@ -106,11 +108,32 @@ function createAquariumGlass({
         vec3 inside = refract(incoming, normal, 1.0 / 1.50);
         float insideCosine = max(0.5, -dot(inside, normal));
         float path = thickness / insideCosine;
-        vec2 originalUv = paneClip.xy / paneClip.w * 0.5 + 0.5;
+        float meniscus = exp(-abs(panePosition.y - waterLevel) / 0.0011);
+        float wet = 1.0 - smoothstep(waterLevel - 0.001, waterLevel + 0.0005, panePosition.y);
+
+        // At a butt joint some rays leave this face through the edge of a perpendicular pane.
+        vec3 glassExit = panePosition + inside * path;
+        float faceAlongZ = step(abs(normal.x), abs(normal.z));
+        float jointPosition = mix(glassExit.z, glassExit.x, faceAlongZ);
+        float jointInset = mix(innerHalfSize.y, innerHalfSize.x, faceAlongZ);
+        float jointOffset = abs(jointPosition) - jointInset;
+        float jointReflection = exp(-abs(jointOffset) / 0.00072)
+          * (0.075 + 0.11 * (1.0 - incidence));
+        float reflection = min(0.68, fresnel(incidence) + meniscus * 0.10 + jointReflection);
+        vec3 light = reflectedLight(reflect(incoming, normal));
+
+        if (uUseRefractionMap < 0.5) {
+          // Blend over the live scene, with a faint green tint along the thicker joints.
+          float alpha = clamp(reflection + 0.06 * wet + jointReflection, 0.0, 0.85);
+          vec3 tint = vec3(0.112, 0.145, 0.134) * uDayRoomTint;
+          gl_FragColor = vec4(mix(tint, light, reflection / alpha), alpha);
+          #include <colorspace_fragment>
+          return;
+        }
 
         // Parallel faces restore the angle in air but leave a lateral shift through the slab.
+        vec2 originalUv = paneClip.xy / paneClip.w * 0.5 + 0.5;
         vec3 shift = (inside / insideCosine - incoming / max(incidence, 0.12)) * thickness;
-        float meniscus = exp(-abs(panePosition.y - waterLevel) / 0.0011);
         shift.y += meniscus * 0.0009;
         vec4 shiftedClip = projection * viewMatrix * vec4(panePosition + shift * refractionStrength, 1.0);
         vec2 offset = clamp(shiftedClip.xy / shiftedClip.w * 0.5 + 0.5 - originalUv, vec2(-0.017), vec2(0.017));
@@ -124,25 +147,19 @@ function createAquariumGlass({
         }
 
         vec4 background = texture2D(sceneColor, sampledUv);
-        // At a butt joint some rays leave this face through the edge of a perpendicular pane.
-        vec3 glassExit = panePosition + inside * path;
-        float faceAlongZ = step(abs(normal.x), abs(normal.z));
-        float jointPosition = mix(glassExit.z, glassExit.x, faceAlongZ);
-        float jointInset = mix(innerHalfSize.y, innerHalfSize.x, faceAlongZ);
-        float jointOffset = abs(jointPosition) - jointInset;
         float jointDirection = mix(incoming.z, incoming.x, faceAlongZ) * sign(jointPosition);
         float jointWidth = max(0.0, jointDirection > 0.0 ? thickness - jointOffset : jointOffset);
         float jointPath = min(0.22, jointWidth / max(0.040, abs(jointDirection)))
           * smoothstep(-0.00025, 0.00070, jointOffset);
-        float jointReflection = exp(-abs(jointOffset) / 0.00072)
-          * (0.075 + 0.11 * (1.0 - incidence));
-        float wet = 1.0 - smoothstep(waterLevel - 0.001, waterLevel + 0.0005, panePosition.y);
         float waterPath = max(0.0, submergedDistance(incoming, shiftedDepth) - jointPath) * wet;
         vec3 absorption = exp(-vec3(1.80, 1.48, 1.60) * (path + jointPath) - 0.045 * waterPath);
-        float reflection = min(0.68, fresnel(incidence) + meniscus * 0.10 + jointReflection);
-        vec3 light = reflectedLight(reflect(incoming, normal));
-        vec3 premultiplied = background.rgb * absorption * (1.0 - reflection) + light * reflection;
-        float alpha = background.a * (1.0 - reflection) + reflection;
+        // A nearly straight ray already hits the right pixel in the MSAA main view.
+        // Keep its detail instead of replacing it with a half-resolution copy.
+        float bend = length((sampledUv - originalUv) * vec2(textureSize(sceneColor, 0)));
+        float refracted = 0.06 + 0.84 * smoothstep(0.25, 2.0, bend);
+        float direct = (1.0 - refracted) * min(absorption.r, min(absorption.g, absorption.b));
+        vec3 premultiplied = background.rgb * (absorption - direct) * (1.0 - reflection) + light * reflection;
+        float alpha = background.a * (1.0 - direct) * (1.0 - reflection) + reflection;
         gl_FragColor = vec4(premultiplied / max(alpha, 0.0001), alpha);
         #include <colorspace_fragment>
       }

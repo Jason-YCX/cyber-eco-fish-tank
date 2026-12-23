@@ -26,104 +26,46 @@
   ];
   const clamp = THREE.MathUtils.clamp;
 
-  function makeFishSkinMaterial() {
-    const width = 1024;
-    const height = 512;
-    const colors = new Uint8Array(width * height * 4);
-    const surface = new Uint8Array(colors.length);
-    const { lerp, smoothstep } = THREE.MathUtils;
-    const side = [158, 162, 143];
-    const back = [105, 110, 82];
-    const belly = [208, 205, 185];
-    const red = [207, 26, 36];
-    const blue = [38, 207, 239];
-
-    function hash(x, y) {
-      let value = Math.imul(x, 374761393) + Math.imul(y, 668265263);
-      value = Math.imul(value ^ (value >>> 13), 1274126177);
-      return ((value ^ (value >>> 16)) >>> 0) / 4294967295;
-    }
-
-    for (let y = 0; y < height; y += 1) {
-      const v = (y + .5) / height;
-      const row = Math.floor(v * 14);
-      const across = (v * 14 - row - .5) * 2;
-      const rowFade = 1 - smoothstep(Math.abs(across), .65, 1.03);
-      const rowShift = .5 * (row & 1) - .38 * across * across;
-      for (let x = 0; x < width; x += 1) {
-        const u = (x + .5) / width;
-        const offset = (y * width + x) * 4;
-        const shoulder = smoothstep(u, .07, .43);
-        const stripeCenter = .552 + .095 * shoulder + .015 * smoothstep(u, .52, .9) - .012 * smoothstep(u, .83, 1);
-        const stripeWidth = .019 + .027 * smoothstep(u, .15, .41) - .016 * smoothstep(u, .75, 1);
-        const stripeDistance = Math.abs(v - stripeCenter - .0038 * Math.sin(u * 123));
-        const iridescence = (1 - smoothstep(stripeDistance, stripeWidth * .64, stripeWidth))
-          * smoothstep(u, .11, .24) * (1 - smoothstep(u, .92, .995));
-        const redFloor = .406 - .139 * shoulder + .032 * smoothstep(u, .57, .85)
-          + .008 * Math.sin(u * 73);
-        const redFlank = smoothstep(v, redFloor - .028, redFloor + .035)
-          * (1 - smoothstep(v, stripeCenter - .034, stripeCenter - .016))
-          * (1 - smoothstep(u, .755, .9));
-        const backTone = smoothstep(v, stripeCenter + .04, .88);
-        const bellyTone = 1 - smoothstep(v, .23, .47);
-        const scaleMask = (1 - smoothstep(u, .72, .89)) * smoothstep(u, .018, .135);
-        const column = u * 30 + rowShift + .028 * Math.sin(51 * u + row * 1.9);
-        const phase = column - Math.floor(column);
-        const scaleCoverage = scaleMask * rowFade * (.69 + .31 * hash(Math.floor(column), row));
-        // Toward the tail, each scale ends in a curved lip with the next scale tucked under it.
-        const scaleFace = smoothstep(phase, .055, .23) * (1 - smoothstep(phase, .36, .99)) * scaleCoverage;
-        const scaleLip = (1 - smoothstep(Math.abs(phase - .145), .024, .105)) * scaleCoverage;
-        const scaleGap = (1 - smoothstep(Math.min(phase, 1 - phase), .013, .079)) * scaleCoverage;
-        const scalesTint = (scaleFace - .28 * scaleMask) * (12 + 12 * backTone + 8 * iridescence)
-          + scaleLip * (20 + 7 * backTone + 4 * iridescence) - 16 * scaleGap;
-
-        const gillEdge = u - (.748 + 1.05 * (v - .52) ** 2);
-        const gillMask = smoothstep(v, .255, .395) * (1 - smoothstep(v, .63, .76));
-        const gillCrease = Math.exp(-((gillEdge * 153) ** 2)) * gillMask;
-        const gillRim = Math.exp(-(((gillEdge - .014) * 97) ** 2)) * gillMask;
-        const gillPlate = smoothstep(gillEdge, .010, .072) * (1 - smoothstep(u, .87, .96)) * gillMask;
-        const mouth = Math.exp(-(((v - .466 - .026 * (1 - u)) * 129) ** 2)) * smoothstep(u, .928, .983);
-        const mineral = (hash(x, y) - .5) * 1.8 + (hash(Math.floor(u * 41), Math.floor(v * 20)) - .5) * 5 * scaleMask;
-        for (let channel = 0; channel < 3; channel += 1) {
-          const base = lerp(lerp(side[channel], back[channel], backTone), belly[channel], bellyTone);
-          const silver = lerp(base, belly[channel], .31 * gillPlate);
-          const pigment = lerp(lerp(silver, red[channel], redFlank * .96), blue[channel], iridescence * .97);
-          const tone = pigment * (1 - .29 * gillCrease - .22 * mouth) + scalesTint + 17 * gillRim + mineral;
-          colors[offset + channel] = Math.round(clamp(tone, 0, 255));
-        }
-        colors[offset + 3] = Math.round(iridescence * 255);
-        surface[offset] = Math.round(255 * (.43 + .29 * scaleFace + .12 * scaleLip
-          - .088 * scaleGap - .10 * gillCrease + .055 * gillRim));
-        surface[offset + 1] = Math.round(255 * (.60 - .14 * iridescence - .09 * scaleFace
-          - .13 * scaleLip - .065 * gillRim));
-        surface[offset + 2] = 0;
-        surface[offset + 3] = 255;
+  let skinReady, skinMaps;
+  async function loadSkin() {
+    const loader = new THREE.TextureLoader();
+    const load = urls => Promise.all(urls.map(url => loader.loadAsync(url)));
+    if (window.location.protocol !== 'file:') {
+      try {
+        skinMaps = await load(['assets/fish/cardinal-color.webp', 'assets/fish/cardinal-surface.webp']);
+      } catch {
+        // A static host may not serve WebP. Use the same local fallback as file://.
       }
     }
-
-    function makeMap(data, colorSpace) {
-      const texture = new THREE.DataTexture(data, width, height, THREE.RGBAFormat);
-      texture.colorSpace = colorSpace;
-      texture.magFilter = THREE.LinearFilter;
-      texture.minFilter = THREE.LinearMipmapLinearFilter;
-      texture.generateMipmaps = true;
-      texture.anisotropy = 8;
-      texture.needsUpdate = true;
-      return texture;
+    if (!skinMaps) {
+      await new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = 'assets/fish/cardinal-skin.js';
+        script.onload = resolve;
+        script.onerror = () => reject(new Error('无法加载宝莲灯纹理'));
+        document.head.append(script);
+      });
+      skinMaps = await load(window.AQUARIUM_CARDINAL_SKIN);
+      delete window.AQUARIUM_CARDINAL_SKIN;
     }
+    skinMaps[0].colorSpace = THREE.SRGBColorSpace;
+    for (const map of skinMaps) {
+      map.flipY = false;
+      map.anisotropy = 8;
+    }
+  }
+  window.loadAquariumFishSkin = () => (skinReady ??= loadSkin());
 
-    const map = makeMap(colors, THREE.SRGBColorSpace);
-    const surfaceMap = makeMap(surface, THREE.NoColorSpace);
+  function makeFishSkinMaterial() {
+    const [map, surfaceMap] = skinMaps;
     const material = new THREE.MeshStandardMaterial({
       map, bumpMap: surfaceMap, bumpScale: .000255, roughnessMap: surfaceMap, roughness: 1,
     });
     material.onBeforeCompile = (shader) => {
-      shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `
-        #include <map_fragment>
-        float blueStripe = diffuseColor.a;
-        diffuseColor.a = 1.0;
-      `).replace('#include <lights_physical_fragment>', `
+      shader.fragmentShader = shader.fragmentShader.replace('#include <lights_physical_fragment>', `
         #include <lights_physical_fragment>
+        // R and G carry bump and roughness. B holds the original stripe mask.
+        float blueStripe = texelRoughness.b * diffuseColor.a;
         float sideView = pow2(saturate(dot(nonPerturbedNormal, normalize(vViewPosition))));
         vec3 stripeTone = mix(vec3(0.80, 0.87, 0.96), vec3(0.98, 1.29, 1.35), sideView);
         vec3 skinTone = mix(vec3(1.0), stripeTone, blueStripe);
@@ -299,15 +241,16 @@
 
   function prepareSwim(mesh) {
     const { geometry } = mesh;
-    const { kind, side } = mesh.userData;
+    const { kind, side, tailFlexStart } = mesh.userData;
     const positions = geometry.attributes.position;
     const flex = geometry.attributes.finFlex;
     const paired = kind === 'pectoral' || kind === 'pelvic';
     const deltas = Array.from({ length: paired ? 4 : 2 }, () => new Float32Array(positions.array.length));
     for (let i = 0; i < positions.count; i += 1) {
       const z = positions.getZ(i);
-      const rear = clamp((.16 - z) / .665, 0, 1);
-      const trunk = clamp((.34 - z) / .845, 0, 1);
+      const rear = tailFlexStart == null ? clamp((.16 - z) / .665, 0, 1) :
+        clamp((.5 - z - tailFlexStart) / (1 - tailFlexStart), 0, 1);
+      const trunk = tailFlexStart == null ? clamp((.34 - z) / .845, 0, 1) : rear;
       const tip = flex ? flex.getX(i) : 0;
       // A shallow body wave grows toward the tail. Each fin starts with the same wave as its attachment.
       const membrane = paired ? 0 : tip * (kind === 'caudal' ? .37 : .29);
@@ -327,14 +270,7 @@
         }
       }
     }
-    geometry.computeBoundingBox();
-    geometry.boundingBox.expandByVector(new THREE.Vector3(.158, .018, .024));
-    geometry.boundingSphere = geometry.boundingBox.getBoundingSphere(new THREE.Sphere());
-    geometry.morphTargetsRelative = true;
-    geometry.morphAttributes.position = deltas.map((data) => new THREE.BufferAttribute(data, 3));
-    geometry.morphAttributes.normal = deltas.map((data) => normalDelta(geometry, data));
-    mesh.updateMorphTargets();
-    return mesh;
+    return { deltas, normals: deltas.map(data => normalDelta(geometry, data).array) };
   }
 
   function addEyes(group, eyeGeometry, irisMaterial, pupilMaterial) {
@@ -352,6 +288,249 @@
     }
   }
 
+  function importedTemplate(species, entry) {
+    const root = window.aquariumAssets.model('fish', species);
+    if (!root) throw new Error('鱼模型未加载 ' + species);
+    const axis = (entry.swimAxis || 'z').toLowerCase();
+    const forward = new THREE.Vector3();
+    forward[/^[+-]?[xyz]$/.test(axis) ? axis.slice(-1) : 'z'] = axis.startsWith('-') ? -1 : 1;
+    const align = new THREE.Matrix4().makeRotationFromQuaternion(
+      new THREE.Quaternion().setFromUnitVectors(forward, new THREE.Vector3(0, 0, 1)));
+    const bounds = new THREE.Box3();
+    const animated = [];
+    const batches = new Map();
+    root.updateMatrixWorld(true);
+    root.traverseVisible(node => {
+      if (!node.isMesh) return;
+      const source = node.geometry;
+      const geometry = new THREE.BufferGeometry();
+      // Expand normalized and interleaved Meshopt attributes before transforming them.
+      for (const name of ['position', 'normal', 'uv', 'color']) {
+        const input = source.getAttribute(name);
+        if (!input) continue;
+        const size = name === 'color' ? 4 : input.itemSize;
+        const values = new Float32Array(input.count * size);
+        for (let i = 0; i < input.count; i++) {
+          for (let j = 0; j < size; j++) values[i * size + j] = j < input.itemSize ? input.getComponent(i, j) : 1;
+        }
+        geometry.setAttribute(name, new THREE.BufferAttribute(values, size));
+      }
+      const matrix = new THREE.Matrix4().multiplyMatrices(align, node.matrixWorld);
+      geometry.applyMatrix4(matrix);
+      const indices = source.index ? Array.from(source.index.array) :
+        Array.from({ length: geometry.attributes.position.count }, (_, i) => i);
+      if (matrix.determinant() < 0) {
+        for (let i = 0; i < indices.length; i += 3) [indices[i], indices[i+1]] = [indices[i+1], indices[i]];
+      }
+      geometry.setIndex(indices);
+      if (!geometry.attributes.normal) geometry.computeVertexNormals();
+      geometry.computeBoundingBox();
+      bounds.union(geometry.boundingBox);
+      const groups = Array.isArray(node.material) ? source.groups : [null];
+      for (const group of groups) {
+        const part = group ? geometry.clone().setIndex(indices.slice(group.start, group.start + group.count)) : geometry;
+        const sourceMaterial = group ? node.material[group.materialIndex] : node.material;
+        const material = sourceMaterial.isMeshStandardMaterial ? sourceMaterial : new THREE.MeshStandardMaterial({
+          color: sourceMaterial.color, map: sourceMaterial.map, vertexColors: sourceMaterial.vertexColors,
+          transparent: sourceMaterial.transparent, opacity: sourceMaterial.opacity, side: sourceMaterial.side,
+        });
+        const mesh = new THREE.Mesh(part, material);
+        mesh.userData.tailFlexStart = clamp(entry.tailFlexStart ?? .35, 0, .98);
+        animated.push(mesh);
+        if (!batches.has(material)) batches.set(material, []);
+        batches.get(material).push(mesh);
+      }
+    });
+    const size = bounds.getSize(new THREE.Vector3());
+    if (!(size.z > 0)) throw new Error('鱼模型游动轴长度为零 ' + species);
+    const center = bounds.getCenter(new THREE.Vector3());
+    const length = entry.length || .045;
+    const height = entry.height || length * size.y / size.z;
+    const scaleY = size.y > 0 ? height / (length * size.y) : 1 / size.z;
+    for (const { geometry } of animated) {
+      geometry.translate(-center.x, -center.y, -center.z).scale(1 / size.z, scaleY, 1 / size.z);
+    }
+    return { animated, fixed: [], batches, length, height };
+  }
+
+  function mergeFishParts(moving, fixed, fins) {
+    const parts = moving.concat(fixed);
+    const count = parts.reduce((n, mesh) => n + mesh.geometry.attributes.position.count, 0);
+    const geometry = new THREE.BufferGeometry();
+    function attribute(name, size) {
+      const attr = new THREE.BufferAttribute(new Float32Array(count * size), size);
+      geometry.setAttribute(name, attr);
+      return attr;
+    }
+    const position = attribute('position', 3), normal = attribute('normal', 3);
+    const uv = attribute('uv', 2);
+    const color = moving[0].material.vertexColors ? attribute('color', 4) : null;
+    // XYZ stores the normal delta and W the lateral spine displacement.
+    const swimSin = attribute('aSwimSin', 4), swimCos = attribute('aSwimCos', 4);
+    const finSin = fins && attribute('aFinSin', 4), finCos = fins && attribute('aFinCos', 4);
+    const finInfo = fins && attribute('aFinInfo', 3);
+    const surface = !fins && attribute('aFishSurface', 4), metal = !fins && attribute('aFishMetal', 1);
+    const maps = [...new Set(parts.map(mesh => mesh.material.map).filter(Boolean))];
+    const indices = [];
+    let offset = 0;
+    for (const mesh of parts) {
+      const { material, userData } = mesh;
+      const animated = moving.includes(mesh);
+      // Bake the original eye and barb transforms into the single opaque mesh.
+      mesh.updateMatrix();
+      const source = animated ? mesh.geometry : mesh.geometry.clone().applyMatrix4(mesh.matrix);
+      const attrs = source.attributes;
+      const n = attrs.position.count;
+      position.array.set(attrs.position.array, offset * 3);
+      normal.array.set(attrs.normal.array, offset * 3);
+      if (attrs.uv) uv.array.set(attrs.uv.array, offset * 2);
+      if (color && attrs.color) color.array.set(attrs.color.array, offset * 4);
+      if (source.index) {
+        for (const index of source.index.array) indices.push(index + offset);
+      } else {
+        for (let i = 0; i < n; i++) indices.push(i + offset);
+      }
+      if (animated) {
+        const { deltas, normals } = prepareSwim(mesh);
+        for (let i = 0; i < n; i++) {
+          const k = 3 * i;
+          swimSin.setXYZW(offset + i, normals[0][k], normals[0][k+1], normals[0][k+2], deltas[0][k]);
+          swimCos.setXYZW(offset + i, normals[1][k], normals[1][k+1], normals[1][k+2], deltas[1][k]);
+        }
+        if (fins) {
+          const textureId = maps.indexOf(material.map);
+          for (let i = 0; i < n; i++) {
+            const k = 3 * i;
+            finInfo.setXYZ(offset + i, userData.side || 0, userData.kind === 'pectoral' ? 1 : 0, textureId);
+            if (!deltas[2]) continue;
+            // The paired stroke has one fixed direction. Pack its X displacement
+            // with the normal delta to stay within WebGL2's 16 vertex attributes.
+            finSin.setXYZW(offset + i, normals[2][k], normals[2][k+1], normals[2][k+2], deltas[2][k]);
+            finCos.setXYZW(offset + i, normals[3][k], normals[3][k+1], normals[3][k+2], deltas[3][k]);
+          }
+        }
+      } else {
+        const { r, g, b } = material.color;
+        for (let i = 0; i < n; i++) {
+          // Negative roughness identifies the photographic eye texture.
+          surface.setXYZW(offset + i, r, g, b, material.map ? -material.roughness : material.roughness);
+          metal.setX(offset + i, material.metalness);
+        }
+      }
+      offset += n;
+    }
+    geometry.setIndex(indices);
+    return { geometry, material: swimMaterial(moving[0].material, maps, fins) };
+  }
+
+  function swimMaterial(source, maps, fins) {
+    const material = source.clone();
+    const key = source.customProgramCacheKey() + '|fish-school|' + fins + '|' + maps.length;
+    material.customProgramCacheKey = () => key;
+    material.onBeforeCompile = function (shader, renderer) {
+      source.onBeforeCompile.call(this, shader, renderer);
+      const varying = fins ? 'varying float vFinMap;' : 'varying vec4 vFishSurface; varying float vFishMetal;';
+      shader.vertexShader = `
+        attribute vec4 aSwimParams;
+        attribute vec4 aSwimSin, aSwimCos;
+        ${fins ? 'attribute vec4 aFinSin, aFinCos, aStrokeParams; attribute vec3 aFinInfo;'
+          : 'attribute vec4 aFishSurface; attribute float aFishMetal;'}
+        ${varying}
+      ` + shader.vertexShader.replace('#include <beginnormal_vertex>', `
+        #include <beginnormal_vertex>
+        objectNormal += aSwimSin.xyz * aSwimParams.x + aSwimCos.xyz * aSwimParams.y;
+        ${fins ? `
+          vFinMap = aFinInfo.z;
+          float side = aFinInfo.x;
+          vec2 beat = mix(aSwimParams.zw, aStrokeParams.xy, aFinInfo.y);
+          vec2 stroke = (beat * cos(0.73) + vec2(beat.y, -beat.x) * side * sin(0.73))
+            * (side < 0.0 ? aStrokeParams.z : aStrokeParams.w);
+          objectNormal += aFinSin.xyz * stroke.x + aFinCos.xyz * stroke.y;
+        ` : 'vFishSurface = aFishSurface; vFishMetal = aFishMetal;'}
+      `).replace('#include <begin_vertex>', `
+        #include <begin_vertex>
+        transformed.x += aSwimSin.w * aSwimParams.x + aSwimCos.w * aSwimParams.y;
+        ${fins ? `
+          float dx = aFinSin.w * stroke.x + aFinCos.w * stroke.y;
+          transformed += vec3(dx, -0.38 * side * dx, -0.49 * side * dx);
+        ` : ''}
+      `);
+      shader.fragmentShader = varying + '\n' + shader.fragmentShader;
+      if (fins) {
+        if (maps.length > 1) {
+          shader.uniforms.uDorsalMap = { value: maps[1] };
+          shader.uniforms.uMembraneMap = { value: maps[2] || maps[1] };
+          shader.fragmentShader = 'uniform sampler2D uDorsalMap, uMembraneMap;\n' +
+            shader.fragmentShader.replace('#include <map_fragment>', `
+              diffuseColor *= vFinMap < 0.5 ? texture2D(map, vMapUv) :
+                (vFinMap < 1.5 ? texture2D(uDorsalMap, vMapUv) : texture2D(uMembraneMap, vMapUv));
+            `);
+        }
+        return;
+      }
+      if (maps[1]) {
+        shader.uniforms.uFishEyeMap = { value: maps[1] };
+        shader.fragmentShader = 'uniform sampler2D uFishEyeMap;\n' + shader.fragmentShader;
+      }
+      shader.fragmentShader = '#define AQUARIUM_BATCHED_FISH\n' + shader.fragmentShader.replace('#include <map_fragment>', `
+        #include <map_fragment>
+        if (vFishSurface.w != 0.0) {
+          diffuseColor = vec4(vFishSurface.rgb, 0.0);
+          ${maps[1] ? 'if (vFishSurface.w < 0.0) diffuseColor.rgb *= texture2D(uFishEyeMap, vMapUv).rgb;' : ''}
+        }
+      `).replace('#include <normal_fragment_maps>', `
+        #include <normal_fragment_maps>
+        if (vFishSurface.w != 0.0) {
+          normal = nonPerturbedNormal;
+          roughnessFactor = abs(vFishSurface.w);
+          metalnessFactor = vFishMetal;
+        }
+      `);
+    };
+    return material;
+  }
+
+  // Built-ins share two draws. Imported primitives keep one instanced draw per material.
+  function createFishPool(scene, lightFish, species, template) {
+    const [skin, ...fins] = template.animated;
+    const parts = template.batches ? Array.from(template.batches.values(), meshes => mergeFishParts(meshes, [], false))
+      : [mergeFishParts([skin], template.fixed, false)];
+    if (!template.batches && fins.length) parts.push(mergeFishParts(fins, [], true));
+    parts.forEach(({material}) => lightFish?.(material, material.transparent ? 'fin' : 'fish'));
+    const pool = { count: 0, reserve, upload };
+    function reserve(capacity) {
+      for (const part of parts) {
+        if (!part.mesh) continue;
+        scene.remove(part.mesh);
+        part.geometry.dispose();
+        part.mesh.dispose();
+      }
+      pool.params = new THREE.InstancedInterleavedBuffer(new Float32Array(capacity * 8), 8);
+      pool.params.setUsage(THREE.DynamicDrawUsage);
+      const swim = new THREE.InterleavedBufferAttribute(pool.params, 4, 0);
+      const stroke = new THREE.InterleavedBufferAttribute(pool.params, 4, 4);
+      parts.forEach((part, i) => {
+        part.geometry.setAttribute('aSwimParams', swim);
+        if (part.geometry.hasAttribute('aFinInfo')) part.geometry.setAttribute('aStrokeParams', stroke);
+        const mesh = part.mesh = new THREE.InstancedMesh(part.geometry, part.material, capacity);
+        mesh.name = species + (template.batches ? 'Part' + i : i ? 'Fins' : 'Bodies');
+        mesh.userData.species = species;
+        mesh.receiveShadow = true;
+        mesh.frustumCulled = false;
+        mesh.count = 0;
+        if (i) mesh.instanceMatrix = pool.matrix;
+        else pool.matrix = mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        scene.add(mesh);
+      });
+    }
+    function upload() {
+      for (const part of parts) part.mesh.count = pool.count;
+      pool.matrix.needsUpdate = pool.params.needsUpdate = true;
+    }
+    reserve(64);
+    return pool;
+  }
+
   window.createAquariumFishModels = function (scene, lightFish) {
     const skin = new THREE.Mesh(createBodyGeometry(), makeFishSkinMaterial());
     skin.name = 'AquariumFishBody';
@@ -360,100 +539,105 @@
       vertexColors: true, roughness: .67, side: THREE.DoubleSide, transparent: true,
       depthWrite: false, forceSinglePass: true,
     });
-    const shapes = [skin, ...makeFins({ length: 1, height: bodyHeight, fin: '#adbeb0' }, { fin })].map(prepareSwim);
+    const shapes = [skin, ...makeFins({ length: 1, height: bodyHeight, fin: '#adbeb0' }, { fin })];
     const eyeGeometry = new THREE.SphereGeometry(1, 16, 12);
     const iris = new THREE.MeshStandardMaterial({ color: '#759eb0', metalness: .33, roughness: .32 });
     const pupil = new THREE.MeshStandardMaterial({ color: '#060b13', roughness: .37 });
     const models = [];
     const templates = new Map();
-    function createModel({ length, height, speed, seed, species = 'cardinal', variant = 0 }) {
-      const group = new THREE.Group();
-      group.rotation.order = 'YXZ';
-      let animated;
-      if (species === 'cardinal') {
-        group.name = 'AquariumCardinalTetra';
-        group.scale.set(height / bodyHeight, height / bodyHeight, length);
-        animated = shapes.map((shape) => shape.clone());
-        addEyes(group, eyeGeometry, iris, pupil);
-      } else {
-        const registry = window.aquariumFishSpecies;
-        const key = species + variant;
-        if (!templates.has(key)) {
-          templates.set(key, registry.makeTemplate(species, variant, prepareSwim));
-        }
-        const template = templates.get(key);
-        group.name = registry.anatomy[species].name;
-        group.scale.setScalar(length);
-        animated = template.animated.map((shape) => shape.clone());
-        group.add(...template.fixed.map((shape) => shape.clone()));
-      }
-      group.userData.species = species;
-      group.add(...animated);
-      return { group, animated, cruise: speed, seedPhase: seed / 997, previousYaw: null, bank: 0 };
-    }
-    function install(model) {
-      const { group } = model;
-      if (lightFish) group.traverse(mesh => {
-        if (!mesh.isMesh) return;
-        mesh.receiveShadow = true;
-        lightFish(mesh.material, mesh.geometry.hasAttribute('finFlex') ? 'fin' : 'fish');
-      });
-      scene.add(group);
-      models.push(model);
-    }
-    fishStyles.forEach((style) => install(createModel(style)));
+    const pools = new Map();
     const counts = new Map();
+    const eyes = new THREE.Group();
+    addEyes(eyes, eyeGeometry, iris, pupil);
+    templates.set('cardinal', { animated: shapes, fixed: eyes.children });
+
+    function templateFor(species) {
+      if (!templates.has(species)) {
+        const entry = window.aquariumAssets?.get('fish', species);
+        templates.set(species, entry?.source === 'glb' ? importedTemplate(species, entry) :
+          window.aquariumFishSpecies.makeTemplate(species, 0, mesh => mesh));
+      }
+      return templates.get(species);
+    }
+
+    function fishScale(species, length, height) {
+      const width = species === 'cardinal' ? height / bodyHeight : length;
+      return new THREE.Vector3(width, width, length);
+    }
+
+    function previewFish(species) {
+      const template = templateFor(species);
+      const group = new THREE.Group();
+      const data = template.batches ? template : species === 'cardinal' ? fishStyles[0] : window.aquariumFishSpecies.anatomy[species];
+      group.scale.copy(fishScale(species, data.length, data.height));
+      for (const mesh of [...template.animated, ...template.fixed]) group.add(mesh.clone());
+      return group;
+    }
+
+    function install({ length, height, speed, seed, species = 'cardinal' }) {
+      if (!pools.has(species)) pools.set(species, createFishPool(scene, lightFish, species, templateFor(species)));
+      const pool = pools.get(species);
+      if (pool.count === pool.matrix.count) pool.reserve(2 * pool.count);
+      models.push({ pool, index: pool.count++, scale: fishScale(species, length, height),
+        cruise: speed, seedPhase: seed / 997, previousYaw: null, bank: 0 });
+    }
+    fishStyles.forEach(install);
+
     function addFish(species, motion, position) {
       const count = counts.get(species) || 0;
-      if (species !== 'cardinal' && !Object.hasOwn(window.aquariumFishSpecies.anatomy, species)) return false;
-      const data = species === 'cardinal' ? fishStyles[count % fishStyles.length] :
+      const entry = window.aquariumAssets?.get('fish', species);
+      const external = entry?.source === 'glb';
+      if (!external && species !== 'cardinal' && !Object.hasOwn(window.aquariumFishSpecies.anatomy, species)) return false;
+      const data = external ? templateFor(species) : species === 'cardinal' ? fishStyles[count % fishStyles.length] :
         window.aquariumFishSpecies.anatomy[species];
       const size = species === 'cardinal' ? 1 : [1, .91, 1.06, .96][count % 4];
-      const spec = { species, length: data.length * size, height: data.height * size, speed: data.speed,
+      const spec = { species, length: data.length * size, height: data.height * size,
+        speed: external ? entry.speed || .057 : data.speed, layer: entry?.layer,
         seed: Math.imul(models.length + 1, 5381) >>> 0 };
-      const model = createModel(spec);
-      const pose = motion.addFish(spec, position);
-      if (!pose) return false;
-      model.group.position.set(pose.x, pose.y, pose.z);
-      install(model);
+      if (!motion.addFish(spec, position)) return false;
+      install(spec);
       counts.set(species, count + 1);
       return true;
     }
 
+    const transform = new THREE.Object3D();
+    transform.rotation.order = 'YXZ';
     function render(fish) {
       for (let i = 0; i < models.length; i += 1) {
         const pose = fish[i];
         const model = models[i];
-        const { group, animated, cruise, seedPhase } = model;
+        const { pool, index, cruise, seedPhase } = model;
         const yaw = Math.atan2(pose.headingX, pose.headingZ);
         const yawDelta = model.previousYaw === null ? 0 : yaw - model.previousYaw;
         const turn = Math.atan2(Math.sin(yawDelta), Math.cos(yawDelta));
         model.previousYaw = yaw;
         model.bank = THREE.MathUtils.lerp(model.bank, clamp(turn * 2.6, -.12, .12), .30);
-        group.position.set(pose.x, pose.y, pose.z);
+        transform.position.set(pose.x, pose.y, pose.z);
+        transform.scale.copy(model.scale);
         const noseDip = pose.resting && pose.species === 'pandaCory' ?
           .055 + .05 * Math.sin(pose.elapsed * 9 + seedPhase) : 0;
-        group.rotation.set(noseDip - Math.atan2(pose.headingY, Math.hypot(pose.headingX, pose.headingZ)), yaw,
+        transform.rotation.set(noseDip - Math.atan2(pose.headingY, Math.hypot(pose.headingX, pose.headingZ)), yaw,
           model.bank + .018 * Math.sin(pose.phase + seedPhase));
+        transform.updateMatrix();
+        transform.matrix.toArray(pool.matrix.array, index * 16);
 
         const effort = clamp(pose.speed / cruise, .28, 1.72);
         const drive = (.62 + .31 * effort) * (pose.resting ? .14 : 1);
-        const sine = drive * Math.sin(pose.phase);
-        const cosine = drive * Math.cos(pose.phase);
-        for (const mesh of animated) {
-          const weights = mesh.morphTargetInfluences;
-          weights[0] = sine;
-          weights[1] = cosine;
-          if (weights.length === 2) continue;
-          const { kind, side } = mesh.userData;
-          const finPhase = pose.phase * (kind === 'pectoral' ? 2 : 1) + .73 * side + seedPhase;
-          const stroke = clamp(.74 + turn * side * 3 + (1 - effort) * .12, .4, 1);
-          weights[2] = stroke * Math.sin(finPhase);
-          weights[3] = stroke * Math.cos(finPhase);
-        }
+        const params = pool.params.array;
+        const k = index * 8;
+        params[k] = drive * Math.sin(pose.phase);
+        params[k+1] = drive * Math.cos(pose.phase);
+        // Pelvic and pectoral fins beat at different rates, with a turn-dependent stroke per side.
+        params[k+2] = Math.sin(pose.phase + seedPhase);
+        params[k+3] = Math.cos(pose.phase + seedPhase);
+        params[k+4] = Math.sin(2 * pose.phase + seedPhase);
+        params[k+5] = Math.cos(2 * pose.phase + seedPhase);
+        params[k+6] = clamp(.74 - turn * 3 + (1 - effort) * .12, .4, 1);
+        params[k+7] = clamp(.74 + turn * 3 + (1 - effort) * .12, .4, 1);
       }
+      for (const pool of pools.values()) pool.upload();
     }
 
-    return { specs: fishStyles.map((style) => ({ ...style })), render, addFish };
+    return { specs: fishStyles.map((style) => ({ ...style })), render, addFish, previewFish };
   };
 })();

@@ -4,12 +4,6 @@
   const projectionGLSL = /* glsl */ `
     const float causticAirToWater = 1.0 / 1.333;
 
-    vec3 causticRay(vec2 surfacePoint) {
-      vec2 slope = surfaceSlope(surfacePoint);
-      vec3 normal = normalize(vec3(-slope.x, 1.0, -slope.y));
-      return refract(uCausticSunlight, normal, causticAirToWater);
-    }
-
     vec2 causticTravel(vec3 ray) {
       return ray.xz / max(-ray.y, 0.001);
     }
@@ -26,8 +20,7 @@
       if (depth <= 0.0 || uCausticStrength <= 0.001 || uCausticSunlight.x >= -0.001) return 0.0;
 
       vec3 stillRay = refract(uCausticSunlight, vec3(0.0, 1.0, 0.0), causticAirToWater);
-      vec2 guess = position.xz - depth * causticTravel(stillRay);
-      vec2 entry = position.xz - depth * causticTravel(causticRay(guess));
+      vec2 entry = position.xz - depth * causticTravel(stillRay);
       float tank = causticEdge(entry, uCausticBounds.xy, uCausticBounds.zw, 0.022);
       if (tank <= 0.0) return 0.0;
 
@@ -37,27 +30,20 @@
       float windowLight = causticEdge(windowPoint, vec2(-0.095, -1.79), vec2(1.31, 0.35), 0.09);
       if (windowLight <= 0.0) return 0.0;
 
-      // Where the horizontal landing map shrinks, neighboring rays focus.
-      const float neighbor = 0.0025;
-      vec3 ray = causticRay(entry);
-      vec2 travel = causticTravel(ray);
-      float interval = depth / neighbor;
-      vec2 alongX = vec2(1.0, 0.0) + interval * (causticTravel(causticRay(entry + vec2(neighbor, 0.0))) - travel);
-      vec2 alongZ = vec2(0.0, 1.0) + interval * (causticTravel(causticRay(entry + vec2(0.0, neighbor))) - travel);
-      float landingArea = abs(alongX.x * alongZ.y - alongX.y * alongZ.x);
-      // Ray density scales inversely with landing area. Finite source width
-      // rounds off a fold; weaker convergence keeps a soft luminous shoulder.
-      float blur = .32 + min(footprint * 16.0, .20);
-      float unfocused = inversesqrt(1.0 + blur * blur);
-      float density = inversesqrt(landingArea * landingArea + blur * blur);
-      float focus = max(0.0, density - unfocused) / (1.0 / blur - unfocused);
-      toLight = -ray;
+      // Combine two drifting ray-density fields on the water entry plane.
+      vec2 baseUV = entry * 2.15;
+      vec2 uv1 = baseUV + vec2(0.055, 0.031) * uTime;
+      vec2 uv2 = baseUV * 1.27 + vec2(-0.042, 0.064) * uTime + vec2(0.37, 0.19);
+      float c1 = texture2D(uCausticLUT, uv1).r;
+      float c2 = texture2D(uCausticLUT, uv2).r;
+      float focus = smoothstep(0.18, 0.92, c1 * c2 * 2.6 + 0.25 * (c1 + c2));
+      toLight = -stillRay;
       #ifdef AQUARIUM_DECOR_RECEIVER
         // Convert flux per horizontal area to flux normal to the ray. The
         // receiving material applies its own angle of incidence exactly once.
         float facing = 1.0 / max(.6, toLight.y);
       #else
-        float facing = dot(worldNormal, -ray);
+        float facing = dot(worldNormal, toLight);
         #ifdef DOUBLE_SIDED
           facing = max(facing, -0.44 * facing);
         #endif
@@ -69,10 +55,14 @@
     }
   `;
 
-  window.createAquariumCaustics = function ({ bounds, waterLevel, time, sunlight, sunStrength, sunColor, surfaceSlopeGLSL }) {
+  window.createAquariumCaustics = function ({ bounds, waterLevel, time, sunlight, sunStrength, sunColor }) {
     const installed = new WeakSet();
+    const causticLUT = new THREE.TextureLoader().load(window.AQUARIUM_CAUSTIC_LUT);
+    causticLUT.wrapS = causticLUT.wrapT = THREE.RepeatWrapping;
+    causticLUT.name = 'Aquarium caustic ray density';
     const uniforms = {
       uTime: time,
+      uCausticLUT: { value: causticLUT },
       uCausticWaterLevel: { value: waterLevel },
       uCausticSunlight: { value: sunlight },
       uCausticWindowX: { value: window.AQUARIUM_LAYOUT.rightWall },
@@ -83,13 +73,13 @@
     const fragmentPrelude = /* glsl */ `
       varying vec3 vAquariumCausticPosition;
       uniform float uTime;
+      uniform sampler2D uCausticLUT;
       uniform float uCausticWaterLevel;
       uniform float uCausticWindowX;
       uniform vec3 uCausticSunlight;
       uniform float uCausticStrength;
       uniform vec3 uCausticColor;
       uniform vec4 uCausticBounds;
-      ${surfaceSlopeGLSL}
       ${projectionGLSL}
     `;
 
@@ -157,7 +147,7 @@
       material.customProgramCacheKey = function () {
         const originalKey = programKey === THREE.Material.prototype.customProgramCacheKey
           ? beforeCompile.toString() : programKey.call(this);
-        return `${originalKey}|aquarium-caustics|${receiver}|${surfaceSlopeGLSL}`;
+        return `${originalKey}|aquarium-caustics-lut|${receiver}`;
       };
       material.needsUpdate = true;
       return material;

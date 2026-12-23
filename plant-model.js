@@ -154,7 +154,13 @@
             const in PhysicalMaterial material, inout ReflectedLight reflectedLight) {
           RE_Direct_Physical(light, position, normal, viewDirection, clearcoatNormal, material, reflectedLight);
           float backlight = saturate(dot(leafNormal, -light.direction));
-          float forwardScatter = 0.44 + 0.56 * pow2(saturate(dot(viewDirection, -light.direction)));
+          float alignment = saturate(dot(viewDirection, -light.direction));
+          float forwardScatter = 0.44 + 0.56 * pow2(alignment);
+          #ifndef AQUARIUM_ROOT_HAIR
+            // A narrow yellow-green lobe through backlit tissue, attenuated by the same shadow.
+            float glow = pow2(alignment) * alignment * backlight * leafTransmission;
+            reflectedLight.directDiffuse += light.color * vec3(0.12, 0.16, 0.028) * (RECIPROCAL_PI * glow);
+          #endif
           // The existing loops supply each light's color, range, cone and shadow factor.
           #ifdef AQUARIUM_THIN_TISSUE
             // A lamina transmits more light than it reflects. Veins and older

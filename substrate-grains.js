@@ -93,9 +93,23 @@
     });
     const sampleColor = new THREE.Color(), transform = new THREE.Object3D();
     let procedural = true;
+    let scale = 1;
+    function updateVisibility() {
+      group.visible = procedural && scale > 0 && relief.value > 0;
+    }
+    function setScale(next) {
+      if (scale === next) return false;
+      scale = next;
+      // Keep the same random positions and palette when changing quality.
+      for (const [form, { mesh }] of forms.entries()) {
+        mesh.count = Math.round(total * originalMixture[form] * scale);
+      }
+      updateVisibility();
+      return true;
+    }
     function setSurface(next) {
       procedural = next.type === 'original';
-      group.visible = procedural && relief.value > 0;
+      updateVisibility();
       if (!procedural) return;
       const {palette, flatten, relief: size} = next;
       let seed = 41891;
@@ -104,9 +118,10 @@
         return seed / 4294967296;
       }
       for (const [form, {mesh, offsets}] of forms.entries()) {
-        mesh.count = Math.round(total*originalMixture[form]);
+        const fullCount = Math.round(total * originalMixture[form]);
+        mesh.count = Math.round(total * originalMixture[form] * scale);
         let clusterX, clusterZ;
-        for(let i=0;i<mesh.count;i++) {
+        for(let i=0;i<fullCount;i++) {
           let x = bounds.minX + random()*width, z = bounds.minZ + random()*depth;
           if (i%7===0) { clusterX=x; clusterZ=z; }
           else if (i%7 <= 2) {
@@ -135,6 +150,7 @@
       }
     }
     function syncHeights(heightAt) {
+      if (!scale) return;
       for(const {mesh, offsets} of forms) {
         const m=mesh.instanceMatrix.array;
         for(let i=0;i<mesh.count;i++) {
@@ -146,11 +162,11 @@
     }
     function updateView(radius) {
       relief.value = 1 - THREE.MathUtils.smoothstep(radius,1.48,2.18);
-      group.visible = procedural && relief.value>0;
+      updateVisibility();
     }
     setSurface(surface);
     updateView(Infinity);
-    return { mesh:group, material, setSurface, syncHeights, updateView };
+    return { mesh:group, material, setSurface, setScale, syncHeights, updateView };
   };
 
   // Tesselate the visible skin independently of the editable simulation grid. Each

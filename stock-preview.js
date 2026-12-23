@@ -11,6 +11,7 @@
   async function makeBedSample(type) {
     const surface = createAquariumSandMaterial(type);
     await surface.ready;
+    type = surface.type;
     const width = surface.period * (type === 'original' ? .72 : .83);
     const depth = width * .77, thickness = depth * .075;
     const heightAt = (x, z) => depth*.075 * (1-(2*x/width)**2) * (1-(2*z/depth)**2);
@@ -28,7 +29,7 @@
     top.setAttribute('bedSurfaceWeight', new THREE.BufferAttribute(weights, 1));
     top.computeVertexNormals();
     const material = new THREE.MeshStandardMaterial({
-      color: new THREE.Color().setScalar(surface.wetAlbedoScale),
+      color: new THREE.Color(surface.tint ?? 0xffffff).multiplyScalar(surface.wetAlbedoScale),
       map: surface.map, normalMap: surface.normalMap, roughnessMap: surface.roughnessMap,
       normalScale: new THREE.Vector2().setScalar(surface.normalStrength), roughness: .93,
     });
@@ -48,7 +49,7 @@
         textureScale.getY(i)*height/surface.tileSize);
     }
     const sideMaterial = new THREE.MeshStandardMaterial({
-      color: new THREE.Color().setScalar(.64*surface.wetAlbedoScale),
+      color: new THREE.Color(surface.tint ?? 0xffffff).multiplyScalar(.64*surface.wetAlbedoScale),
       map: surface.map, normalMap: surface.normalMap, normalScale: new THREE.Vector2().setScalar(.82 * surface.normalStrength), roughness: .96,
     });
     const sideMesh = new THREE.Mesh(sides,sideMaterial);
@@ -64,30 +65,15 @@
     return group;
   }
 
-  function fishForPreview(tank, type) {
-    const existing = tank.scene.children.find(node => node.userData.species === type);
-    let object;
-    if (existing) {
-      object = existing.clone();
-      object.rotation.set(0,0,0);
-      object.traverse(node => node.morphTargetInfluences?.fill(0));
-    } else {
-      const template = aquariumFishSpecies.makeTemplate(type, 0, mesh => mesh);
-      object = new THREE.Group();
-      object.add(...template.animated, ...template.fixed);
-      object.scale.setScalar(aquariumFishSpecies.anatomy[type].length);
-    }
-    return object;
-  }
-
   async function specimen(tank, category, type, variant) {
+    await aquariumAssets.ensure(category, type);
     let object;
     if (category === 'fish') {
-      object = fishForPreview(tank, type);
+      object = tank.previewFish(type);
     } else if (category === 'sand') {
       object = await makeBedSample(type);
     } else if (category === 'plant') {
-      const { plant, plantPick } = createAquariumPlant(type,variant);
+      const { plant, plantPick } = createCatalogPlant(type,variant);
       plant.remove(plantPick);
       object = plant;
     } else {
@@ -96,7 +82,7 @@
         object = original.object.clone();
         object.children.filter(node => !node.visible).forEach(node => object.remove(node));
       } else {
-        const { mesh, collider, ready } = createAquariumStone(type,variant);
+        const { mesh, collider, ready } = createCatalogStone(type,variant);
         mesh.remove(collider);
         await ready;
         object = mesh;
@@ -146,18 +132,24 @@
       if (!renderer) {
         renderer = new THREE.WebGLRenderer({ alpha:true, antialias:true, powerPreference:'low-power' });
         renderer.setClearColor(0,0);
-        renderer.domElement.addEventListener('webglcontextrestored', () => cards.forEach(schedule));
+        renderer.domElement.addEventListener('webglcontextrestored', () => cards.forEach(card => {
+          card.lastDraw = null;
+          schedule(card);
+        }));
       }
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
       const w = Math.round(card.element.clientWidth*dpr), h = Math.round(card.element.clientHeight*dpr);
       if (!w || !h) return;
+      const { yaw, pitch } = card;
+      const last = card.lastDraw;
+      if (last && last.asset === card.asset && last.yaw === yaw && last.pitch === pitch
+          && card.canvas.width === w && card.canvas.height === h) return;
       if (renderer.domElement.width !== w || renderer.domElement.height !== h) renderer.setSize(w,h,false);
       if (card.canvas.width !== w || card.canvas.height !== h) {
         card.canvas.width = w;
         card.canvas.height = h;
       }
       const { object, half } = card.asset;
-      const { yaw, pitch } = card;
       const aspect = w/h;
       const [initialYaw,initialPitch] = card.initial;
       const span = 1.12*Math.max(frameHeight(half,yaw,pitch,aspect), frameHeight(half,initialYaw,initialPitch,aspect));
@@ -180,6 +172,8 @@
         scene.remove(object);
       }
       card.element.dataset.previewState = 'ready';
+      card.thumb?.remove();
+      card.lastDraw = { asset: card.asset, yaw, pitch };
       card.status.hidden = true;
     }
 
@@ -222,6 +216,7 @@
     }
 
     function schedule(card) {
+      if (card.thumb && !card.interactive) return;
       if (!disposed && cards.get(card.type) === card) {
         pending.add(card);
         if (!frame) frame = requestAnimationFrame(tick);
@@ -237,10 +232,27 @@
       card.key = key;
       card.variant = variant;
       card.asset = null;
+      card.lastDraw = null;
       card.loading = false;
       card.element.dataset.previewState = 'loading';
       card.status.hidden = false;
       card.status.textContent = '载入中…';
+      const thumb = aquariumAssets.get(card.category, type)?.thumb;
+      if (thumb && !card.interactive) {
+        const image = card.thumb = new Image();
+        image.alt = '';
+        image.draggable = false;
+        image.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:contain';
+        image.onload = () => {
+          if (card.interactive || card.thumb !== image) return;
+          card.status.hidden = true;
+          card.element.dataset.previewState = 'ready';
+        };
+        image.onerror = () => { image.remove(); card.thumb = null; schedule(card); };
+        card.element.append(image);
+        image.src = thumb;
+        return;
+      }
       schedule(card);
     }
 
@@ -249,12 +261,15 @@
       const options = {signal:bindings.signal};
       let drag = null;
       function rotate(dx,dy) {
+        card.interactive = true;
         card.yaw -= dx;
         card.pitch = THREE.MathUtils.clamp(card.pitch+dy,-1.48,1.48);
         schedule(card);
       }
       element.addEventListener('pointerdown', event => {
         if (event.button !== 0 || drag || !event.isPrimary) return;
+        card.interactive = true;
+        if (card.thumb) schedule(card);
         drag = { id:event.pointerId, x:event.clientX, y:event.clientY };
         element.setPointerCapture(event.pointerId);
         element.dataset.dragging = 'true';

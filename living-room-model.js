@@ -145,14 +145,36 @@
     })));
   }
 
-  window.loadAquariumLivingRoomModel = async function () {
-    const encoded = window.AQUARIUM_LIVING_ROOM_GLB;
-    if (!encoded || !window.AquariumGLTFLoader) return null;
+  async function loadRoomGeometry() {
+    if (/^https?:$/.test(window.location?.protocol) && window.aquariumAssets) {
+      try {
+        const gltf = await window.aquariumAssets.loadGLB('assets/living-room-v4/living-room-runtime.glb');
+        if (!wallDirections.every(({ name, optional }) => optional || gltf.scene.getObjectByName(name))) {
+          throw new Error('客厅模型缺少墙面节点');
+        }
+        return gltf.scene;
+      } catch (error) {
+        console.warn('压缩客厅载入失败，改用内联模型', error);
+      }
+    }
 
-    // Parsing bundled bytes keeps the Demo usable directly from file://.
-    const [{ scene: room }, scans] = await Promise.all([
-      new window.AquariumGLTFLoader().parseAsync(decodeModel(encoded), ''), loadRoomScans(),
-    ]);
+    // Only file:// and the HTTP fallback parse the large embedded model.
+    if (!window.AQUARIUM_LIVING_ROOM_GLB) {
+      await new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = 'assets/living-room-v4/living-room-data.js';
+        script.onload = resolve;
+        script.onerror = () => reject(new Error('客厅内联模型载入失败'));
+        document.head.appendChild(script);
+      });
+    }
+    const bytes = decodeModel(window.AQUARIUM_LIVING_ROOM_GLB);
+    const gltf = await new window.AquariumGLTFLoader().parseAsync(bytes, '');
+    return gltf.scene;
+  }
+
+  window.loadAquariumLivingRoomModel = async function () {
+    const [room, scans] = await Promise.all([loadRoomGeometry(), loadRoomScans()]);
     room.name = 'living-room-model';
     room.updateMatrixWorld(true);
     const walls = wallDirections.flatMap(({ name, axis, inward, optional }) => {

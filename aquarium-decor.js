@@ -75,7 +75,7 @@
     }
     const cos = Math.cos(stone.rotation.y);
     const sin = Math.sin(stone.rotation.y);
-    const contacts = [];
+    const contacts = stone.userData.contacts?.slice() ?? [];
     for (const [x, z] of offsets) {
       const dx = x * cos + z * sin;
       const dz = -x * sin + z * cos;
@@ -118,6 +118,9 @@
     const items = [];
     const stones = [];
     const obstacles = [];
+    const swayTime = { value: 0 };
+    const instancePlant = createAquariumPlantInstances(scene, caustics, swayTime);
+    const unbatchedSway = [];
     const stoneUp = new THREE.Vector3(0, 1, 0);
     const seatNormal = new THREE.Vector3();
     const seatRotation = new THREE.Quaternion();
@@ -168,7 +171,7 @@
     }
 
     function makeStone(type, variation) {
-      const { mesh, collider, ready } = createAquariumStone(type, variation);
+      const { mesh, collider, ready } = createCatalogStone(type, variation);
       const footprint = measureStoneFootprint(mesh);
       const stoneSupportSamples = sampleStoneUnderside(mesh, footprint);
       const { radiusX, radiusZ, angle, tiltPadding } = footprint;
@@ -185,7 +188,7 @@
     }
 
     function makePlant(type, variation, options) {
-      const model = createAquariumPlant(type, variation, options);
+      const model = createCatalogPlant(type, variation, options);
       const { min, max } = model.plantBounds;
       const isCarpet = type === 'monteCarlo' || type === 'bladderwort';
       const rootRadius = isCarpet ? .024 : (model.plantRadius ?? .011);
@@ -261,20 +264,20 @@
         }
       }
       if (y === null) return false;
-      if (item.type === 'hornwort') object.scale.y = Math.min(1, (waterLevel - y - .008)/item.plantBounds.max.y);
+      if (item.type === 'hornwort' || item.fitWaterLevel) {
+        object.scale.y = Math.min(1, (waterLevel - y - .008) / item.plantBounds.max.y);
+      }
       object.position.set(x, y, z);
       object.updateMatrixWorld(true);
+      item.syncInstance?.();
       return true;
     }
 
-    const startingPlaces = {
-      stone: { original: [.31, -.075], dragon: [-.42, -.13], tripoOhko: [-.16, -.08], tripoOhkoWeathered: [-.16, -.08], slate: [.08, .085], river: [.49, .13] },
-      plant: { hornwort: [.51, -.19], original: [-.35, .11], monteCarlo: [-.10, .15], bladderwort: [-.28, .20], tigerVallisneria: [.06, -.16], redRootFloater: [-.38, .035] },
-    };
-
     function add(kind, type, position, options) {
-      const preferred = startingPlaces[kind]?.[type];
-      if (!Array.isArray(preferred)) return null;
+      if (kind !== 'plant' && kind !== 'stone') return null;
+      const entry = window.aquariumAssets.get(kind, type);
+      if (!entry) return null;
+      const preferred = entry.start ?? [0, 0];
       const variation = items.filter((item) => item.kind === kind && item.type === type).length;
       const item = kind === 'stone' ? makeStone(type, variation % 2) : makePlant(type, variation % 3, options);
       item.placementShape = measurePlacementShape(item.object);
@@ -304,10 +307,15 @@
         }
       }
       if (!placed) return null;
-      item.object.traverseVisible((node) => {
-        if (node.isMesh && node.material.visible) caustics.apply(node.material, kind);
-      });
-      scene.add(item.object);
+      if (kind === 'plant' && type !== 'original') {
+        instancePlant(item, variation % 3, options);
+      } else {
+        item.object.traverseVisible((node) => {
+          if (node.isMesh && node.material.visible) caustics.apply(node.material, kind);
+        });
+        scene.add(item.object);
+        if (item.updateSway) unbatchedSway.push(item.updateSway);
+      }
       items.push(item);
       if (kind === 'stone') {
         stones.push(item);
@@ -336,7 +344,8 @@
     }
 
     function updateSway(time) {
-      for (const item of items) item.updateSway?.(time);
+      swayTime.value = time;
+      for (const sway of unbatchedSway) sway(time);
     }
 
     function reseat() {

@@ -228,12 +228,7 @@
   }
 
   function addTank(scene) {
-    const box = (w, h, d, x, y, z, material) => {
-      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
-      mesh.position.set(x, y, z);
-      scene.add(mesh);
-      return mesh;
-    };
+    const box = (w, h, d, x, y, z) => new THREE.BoxGeometry(w, h, d).translate(x, y, z);
     const bevel = 0.00055;
     const halfWidth = width * 0.5 + 0.0008 - bevel;
     const halfDepth = depth * 0.5 + 0.0008 - bevel;
@@ -253,20 +248,23 @@
 
     const housing = new THREE.MeshStandardMaterial({ color: '#282c30', roughness: 0.38, metalness: 0.46 });
     const diffuser = new THREE.MeshBasicMaterial({ color: '#485153', toneMapped: false });
-    box(lampLength, 0.019, lampDepth, 0, lampHeight + 0.011, lampZ, housing).name = 'AquariumLampHousing';
+    const parts = [box(lampLength, 0.019, lampDepth, 0, lampHeight + 0.011, lampZ)];
     // The opal cover reaches the long edges so its lit face is visible from above the tank.
-    box(lampLength - 0.020, 0.0065, lampDepth + 0.0006, 0, lampHeight, lampZ, diffuser).name = 'AquariumLampDiffuser';
+    const cover = new THREE.Mesh(box(lampLength - 0.020, 0.0065, lampDepth + 0.0006, 0, lampHeight, lampZ), diffuser);
+    cover.name = 'AquariumLampDiffuser';
     for (const side of [-1, 1]) {
-      box(0.010, lampHeight - height, 0.014, side * (width / 2 - 0.036), (height + lampHeight) / 2,
-        lampZ - 0.037, housing);
-      box(0.039, 0.008, 0.027, side * (width / 2 - 0.020), height - 0.001, lampZ - 0.037, housing);
+      parts.push(box(0.010, lampHeight - height, 0.014, side * (width / 2 - 0.036), (height + lampHeight) / 2,
+        lampZ - 0.037));
+      parts.push(box(0.039, 0.008, 0.027, side * (width / 2 - 0.020), height - 0.001, lampZ - 0.037));
     }
+    const fixture = new THREE.Mesh(mergeAquariumGeometry(parts), housing);
+    fixture.name = 'AquariumLampHousing';
+    scene.add(fixture, cover);
     return diffuser;
   }
 
   function addFilterPipes(scene, caustics) {
-    const pipes = new THREE.Group();
-    pipes.name = 'AquariumFilterPipes';
+    const parts = [];
     const material = new THREE.MeshStandardMaterial({ color: '#303635', roughness: .56 });
     caustics.apply(material, 'plant');
     const inside = bounds.minZ + .026;
@@ -274,9 +272,7 @@
 
     function pipe(points, radius) {
       const path = new THREE.CatmullRomCurve3(points.map(([x, y, z]) => new THREE.Vector3(x, y, z)));
-      const mesh = new THREE.Mesh(new THREE.TubeGeometry(path, 40, radius, 12), material);
-      mesh.receiveShadow = true;
-      pipes.add(mesh);
+      parts.push(new THREE.TubeGeometry(path, 40, radius, 12));
     }
 
     function riser(x, bottom) {
@@ -290,9 +286,7 @@
     const inlet = bounds.minX + .056;
     riser(inlet, .205);
     for (let i = 0; i < 8; i++) {
-      const ring = new THREE.Mesh(new THREE.CylinderGeometry(.015, .015, .0026, 16), material);
-      ring.position.set(inlet, .205 + .004 * i, inside);
-      pipes.add(ring);
+      parts.push(new THREE.CylinderGeometry(.015, .015, .0026, 16).translate(inlet, .205 + .004 * i, inside));
     }
 
     const outlet = bounds.maxX - .058;
@@ -302,18 +296,19 @@
       [outlet, outletHeight + .024, inside], [outlet - .015, outletHeight, inside + .012],
       [outlet - .059, outletHeight, inside + .032],
     ], .009);
+    const pipes = new THREE.Mesh(mergeAquariumGeometry(parts), material);
+    pipes.name = 'AquariumFilterPipes';
+    pipes.receiveShadow = true;
     scene.add(pipes);
   }
 
-  function addLights(scene, diffuser, lighting) {
+  function addLights(scene, diffuser, lighting, ibl) {
     const { uDaySunDirection, uDaySunColor, uDaySun, uDaySky, uDayLamp, uDayLampColor } = lighting;
     const lampColor = uDayLampColor.value;
     const ambient = new THREE.HemisphereLight('#f0f0ed', '#63635e', 1.42);
     scene.add(ambient);
     const key = new THREE.DirectionalLight('#fff2dc', 0);
     key.target.position.set(0, 0.19, 0);
-    key.castShadow = true;
-    key.shadow.mapSize.set(1536, 1536);
     const shadowMargin = Math.hypot(width / 2, depth / 2) + 0.075;
     Object.assign(key.shadow.camera, {
       left: -shadowMargin, right: shadowMargin, top: height + 0.08, bottom: -height - 0.08,
@@ -323,24 +318,8 @@
     key.shadow.bias = -0.0004;
     scene.add(key, key.target);
     const fill = new THREE.DirectionalLight('#eceff0', 0.43);
-    fill.position.set(0.31, 0.21, -0.34);
+    fill.position.set(0.31, 0.14, 0.86);
     scene.add(fill);
-
-    const lampSections = [-1, 0, 1].map((section) => section * lampLength / 3);
-    const lampSpots = lampSections.map((x) => {
-      const lamp = new THREE.SpotLight(lampColor, 0, 1, 1.24, 0.70, 1.65);
-      lamp.position.set(x, lampHeight - 0.001, lampZ + 0.021);
-      lamp.target.position.set(x, 0.15, depth * 0.10);
-      scene.add(lamp, lamp.target);
-      return lamp;
-    });
-    // Light scattered inside the tank reaches fish and leaves on both viewing sides.
-    const tankBounce = lampSections.flatMap((x) => [-1, 1].map((side) => {
-      const light = new THREE.PointLight(lampColor, 0, 0.73, 0.95);
-      light.position.set(x, waterLevel * 0.63, side * (depth / 2 + 0.085));
-      scene.add(light);
-      return light;
-    }));
 
     const fromLamp = new THREE.Vector3(0, lampHeight - 0.001, lampZ + 0.021).sub(key.target.position).normalize();
     const toLight = new THREE.Vector3();
@@ -349,11 +328,13 @@
     const ambientNight = new THREE.Color('#9eacd3');
     const diffuserOn = lampColor.clone().multiplyScalar(1.08);
 
-    return function updateLights() {
+    function updateLights() {
       const sun = uDaySun.value;
       const sky = uDaySky.value;
       const glowing = uDayLamp.value;
-      const lampShadows = 0.92 * glowing * (1 - sun);
+      ibl.update();
+      scene.environmentIntensity = ibl.intensity.value;
+      const lampShadows = 2.22 * glowing * (1 - sun);
       key.intensity = 2.15 * sun + lampShadows;
       const lampShare = lampShadows / Math.max(key.intensity, 0.001);
       key.color.copy(uDaySunColor.value).lerp(uDayLampColor.value, lampShare);
@@ -362,13 +343,15 @@
       toLight.y = Math.sqrt(1 - toLight.x ** 2 - toLight.z ** 2);
       toLight.lerp(fromLamp, lampShare).normalize();
       key.position.copy(key.target.position).addScaledVector(toLight, 1.34);
-      ambient.intensity = 0.28 + 1.14 * sky;
+      // Balance diffuse skylight against the irradiance already in the PMREM.
+      ambient.intensity = 0.28 + 1.14 * sky + 1.12 * glowing - 1.18 * scene.environmentIntensity;
       ambient.color.copy(ambientNight).lerp(ambientDay, sky);
-      fill.intensity = 0.06 + 0.37 * sky;
-      for (const lamp of lampSpots) lamp.intensity = 0.80 * glowing;
-      for (const light of tankBounce) light.intensity = 0.31 * glowing;
+      // Grazing fill brings out vertical leaves and scales without washing out the bed.
+      fill.intensity = 0.12 + 0.06 * sky + 1.08 * glowing;
       diffuser.color.copy(diffuserOff).lerp(diffuserOn, glowing);
-    };
+    }
+
+    return { key, updateLights };
   }
 
   function makeFishSchool(scene, sandHeightAt, obstacles, lightFish) {
@@ -385,19 +368,24 @@
       models.render(motion.fish);
     }
 
-    return { update, dropFood: food.drop, addFish: (type, position) => models.addFish(type, motion, position) };
+    return { update, dropFood: food.drop, previewFish: models.previewFish,
+      addFish: (type, position) => models.addFish(type, motion, position) };
   }
 
-  window.createAquariumScene = function (canvas, { ecosystem = false } = {}) {
+  window.createAquariumScene = function (canvas, { ecosystem = false, perf = false } = {}) {
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+    aquariumAssets.setRenderer(renderer);
+    const isMobile = navigator.userAgentData?.mobile || /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
+      || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const quality = createAquariumQuality({ renderer, isMobile, onScaleChange: applyQuality });
+    const frameStats = perf ? { passes: 0, calls: 0, triangles: 0 } : null;
+    if (perf) renderer.info.autoReset = false;
     renderer.setClearColor(0x000000, 0);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     // Keep captured colors and the direct view in the same linear color pipeline.
     renderer.toneMapping = THREE.NoToneMapping;
-    renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.shadowMap.autoUpdate = false;
-    renderer.shadowMap.needsUpdate = true;
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(39.5, 1, 0.04, 18);
@@ -418,10 +406,14 @@
 
     const daylight = createAquariumDaylight();
     const lighting = daylight.uniforms;
+    const ibl = createAquariumIBL(renderer, lighting);
+    // PBR materials inherit this even when added later. The baked room is unlit.
+    scene.environment = ibl.texture;
     const sunlight = lighting.uDaySunDirection.value;
     scene.background = daylight.background;
     let livingRoom = null;
-    const updateLights = addLights(scene, addTank(scene), lighting);
+    let finishRoomWarmup;
+    const { key, updateLights } = addLights(scene, addTank(scene), lighting, ibl);
     const opticalSurfaces = new THREE.Group();
     opticalSurfaces.name = 'AquariumOpticalSurfaces';
     scene.add(opticalSurfaces);
@@ -430,18 +422,21 @@
     const refractionTarget = new THREE.WebGLRenderTarget(1, 1, {
       colorSpace: THREE.LinearSRGBColorSpace,
       depthTexture: sceneDepth,
-      samples: 2,
+      samples: quality.refractionSamples,
     });
     refractionTarget.texture.name = 'Aquarium refraction capture';
     const refractionStrength = { value: 1 };
-    const optics = { scene: opticalSurfaces, sceneColor: refractionTarget.texture, sceneDepth, refractionStrength, lighting };
+    const useRefractionMap = { value: Number(quality.refractionEnabled) };
+    const optics = { scene: opticalSurfaces, sceneColor: refractionTarget.texture, sceneDepth, refractionStrength, useRefractionMap, lighting };
+    const reflectionMode = new URLSearchParams(location.search).get('reflection') === 'planar'
+      ? 'planar' : quality.waterReflectionMode;
     const glass = createAquariumGlass({ ...optics, width, depth, height, thickness: glassInset, waterLevel });
     const water = createAquariumWater({
-      ...optics, width: bounds.maxX - bounds.minX, depth: bounds.maxZ - bounds.minZ, waterLevel,
+      ...optics, reflectionMode, ibl, width: bounds.maxX - bounds.minX, depth: bounds.maxZ - bounds.minZ, waterLevel,
     });
     const caustics = createAquariumCaustics({
       bounds, waterLevel, sunlight, sunStrength: lighting.uDaySun, sunColor: lighting.uDaySunColor,
-      time: water.time, surfaceSlopeGLSL: water.surfaceSlopeGLSL,
+      time: water.time,
     });
     let reflectionDirty = true;
     const sandMaterial = createAquariumSandMaterial();
@@ -516,15 +511,17 @@
     let requestedSubstrate = 'original';
     async function setSubstrate(type) {
       requestedSubstrate = type;
+      await aquariumAssets.ensure('sand', type);
+      if (requestedSubstrate !== type) return false;
       const surface = createAquariumSandMaterial(type);
       if (!surface.loaded) await surface.ready;
       if (requestedSubstrate !== type) return false;
-      sandPhysics.setMaterial(type);
-      suspension.setBed(type);
+      sandPhysics.setMaterial(surface.type);
+      suspension.setBed(surface.type);
       trackSettlingSediment = false;
       for (const mesh of [sand, sandEdges.mesh]) {
         const programChanged = Boolean(mesh.material.roughnessMap) !== Boolean(surface.roughnessMap);
-        mesh.material.color.setScalar(surface.wetAlbedoScale);
+        mesh.material.color.set(surface.tint ?? 0xffffff).multiplyScalar(surface.wetAlbedoScale);
         mesh.material.map = surface.map;
         mesh.material.normalMap = surface.normalMap;
         mesh.material.roughnessMap = surface.roughnessMap;
@@ -709,27 +706,48 @@
     }
 
     const drawingSize = new THREE.Vector2();
-    let closeRefraction = false;
     function resizeRefractionCapture() {
       renderer.getDrawingBufferSize(drawingSize);
-      closeRefraction = viewRadius < (closeRefraction ? 1.62 : 1.45);
-      const scale = closeRefraction ? Math.min(1, 1920 / Math.max(drawingSize.x, drawingSize.y)) : 1;
-      refractionTarget.setSize(
-        Math.max(1, Math.round(drawingSize.x * scale)),
-        Math.max(1, Math.round(drawingSize.y * scale)),
-      );
+      const scale = quality.refractionEnabled
+        ? Math.min(quality.refractionScale, 1280 / Math.max(drawingSize.x, drawingSize.y)) : 0;
+      const width = Math.max(1, Math.round(drawingSize.x * scale));
+      const height = Math.max(1, Math.round(drawingSize.y * scale));
+      if (refractionTarget.width !== width || refractionTarget.height !== height) {
+        refractionTarget.setSize(width, height);
+      }
     }
 
+    function applyQuality() {
+      livingRoom?.userData.updateRoomGrain?.();
+      if (sandGrains.setScale(quality.looseGrainsScale)) sandGrainsDirty = true;
+      useRefractionMap.value = Number(quality.refractionEnabled);
+      const shadow = key.shadow;
+      if (shadow.mapSize.x !== quality.shadowMapSize || renderer.shadowMap.enabled !== quality.shadowsEnabled) {
+        shadow.map?.dispose();
+        shadow.map = null;
+        shadow.mapSize.setScalar(quality.shadowMapSize);
+        key.castShadow = renderer.shadowMap.enabled = quality.shadowsEnabled;
+        renderer.shadowMap.needsUpdate = quality.shadowsEnabled;
+      }
+      reflectionDirty = true;
+      resize();
+    }
+
+    let canvasWidth = 0;
+    let canvasHeight = 0;
     function resize() {
       const rect = canvas.getBoundingClientRect();
       if (rect.width < 1 || rect.height < 1) return;
-      const isMobile = navigator.userAgentData?.mobile || /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
-        || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-      const pixelRatio = isMobile ? Math.min((window.devicePixelRatio || 1) * 1.25, 2.25) : 3;
-      renderer.setPixelRatio(pixelRatio);
-      renderer.setSize(rect.width, rect.height, false);
-      camera.aspect = rect.width / rect.height;
-      updateCamera();
+      const baseDpr = Math.min(window.devicePixelRatio || 1, quality.maxPixelRatio);
+      const pixelRatio = Math.max(0.75, baseDpr * quality.drsScale);
+      if (renderer.getPixelRatio() !== pixelRatio) renderer.setPixelRatio(pixelRatio);
+      if (rect.width !== canvasWidth || rect.height !== canvasHeight) {
+        canvasWidth = rect.width;
+        canvasHeight = rect.height;
+        renderer.setSize(canvasWidth, canvasHeight, false);
+        camera.aspect = canvasWidth / canvasHeight;
+        updateCamera();
+      }
       resizeRefractionCapture();
     }
 
@@ -738,7 +756,6 @@
       elevation = THREE.MathUtils.degToRad(elevationDegrees);
       fitOpeningView = true;
       updateCamera();
-      resizeRefractionCapture();
     }
 
     function orbit(deltaX, deltaY) {
@@ -763,7 +780,6 @@
       }
       viewRadius = nextRadius;
       updateCamera();
-      resizeRefractionCapture();
     }
 
     function captureOptics() {
@@ -774,7 +790,7 @@
       try {
         renderer.setRenderTarget(refractionTarget);
         renderer.render(scene, camera);
-        if (reflectionDirty) {
+        if (reflectionMode === 'planar' && reflectionDirty) {
           opticalSurfaces.visible = false;
           water.renderReflection(renderer, scene, camera);
           reflectionDirty = false;
@@ -823,7 +839,8 @@
       water.update(timeSeconds, camera);
       aeration?.update(timeSeconds);
       decor.updateSway(timeSeconds);
-      const movingPlantShadow = viewRadius < 2.1 && timeSeconds - lastPlantShadowUpdate >= 0.20
+      const shadowInterval = quality.tier === 'high' ? 0.25 : 0.45;
+      const movingPlantShadow = quality.shadowsEnabled && viewRadius < 2.1 && timeSeconds - lastPlantShadowUpdate >= shadowInterval
         && (lighting.uDaySun.value > 0.08 || lighting.uDayLamp.value > 0.2);
       if (movingPlantShadow) {
         lastPlantShadowUpdate = timeSeconds;
@@ -835,28 +852,47 @@
         sandGrains.syncHeights(sandHeightAt);
         sandGrainsDirty = false;
       }
-      captureOptics();
+      // Three normally resets its counters on each render, including offscreen renders.
+      const info = renderer.info;
+      const startFrame = info.render.frame;
+      if (perf) info.reset();
+      if (quality.refractionEnabled) captureOptics();
+      if (perf) {
+        frameStats.calls = info.render.calls;
+        frameStats.triangles = info.render.triangles;
+        info.reset();
+      }
       renderer.render(scene, camera);
+      if (finishRoomWarmup) {
+        finishRoomWarmup();
+        finishRoomWarmup = null;
+      }
+      if (perf) {
+        frameStats.passes = info.render.frame - startFrame;
+        frameStats.calls += info.render.calls;
+        frameStats.triangles += info.render.triangles;
+      }
     }
 
-    resize();
+    applyQuality();
     scene.updateMatrixWorld(true);
 
     const ready = Promise.all([window.loadAquariumLivingRoomModel(), ...decor.items.map(item => item.ready)]).then(([model]) => {
       if (!model) throw new Error('缺少客厅素材');
-      prepareRoomDaylight(model, lighting);
+      prepareRoomDaylight(model, lighting, quality);
+      finishRoomWarmup = batchAquariumRoom(model, reflectionMode === 'planar' ? null : camera);
       model.userData.updateView(camera.position);
       scene.add(model);
       livingRoom = model;
     });
 
     return {
-      ready, renderer, scene, camera, sand, decor, marker, bounds, sandBrushRadius, resize, frameFront, orbit, zoom, render,
+      ready, renderer, quality, frameStats, scene, camera, sand, decor, marker, bounds, sandBrushRadius, resize, frameFront, orbit, zoom, render,
       stone: originalStone?.object, plant: originalPlant?.object, plantPick: originalPlant?.plantPick,
       plantBounds: originalPlant?.plantBounds, plantRadius: originalPlant?.rootRadius, start: originalPlant?.object.position.clone(),
       stoneFootprint: originalStone?.footprint, stoneGroundOffset: .017,
       stoneSeatHeight: (x, z, rotation) => originalStone && decor.stoneSeatHeight(originalStone, x, z, rotation),
-      setMarker, sandHeightAt, updateSandObstacle, addDecor, setSubstrate, addFish: school.addFish,
+      setMarker, sandHeightAt, updateSandObstacle, addDecor, setSubstrate, addFish: school.addFish, previewFish: school.previewFish,
       beginSandStroke, sculptSand, endSandStroke, settleSand, feedAt,
       getLighting: daylight.getState, setLightingHour, setLightingMode,
     };

@@ -154,6 +154,28 @@
       normalMap:texture(normals,width,height), roughnessMap:texture(finish,width,height) };
   }
 
+  const eyeCoat = new THREE.Vector4(.10,.10,.10,.48);
+  // Reuse the lit specular term so the sheen follows the room, caustics and shadows.
+  function coatedMaterial(options, coat) {
+    const material = new THREE.MeshStandardMaterial(options);
+    material.onBeforeCompile = (shader) => {
+      shader.uniforms.uFishCoat = { value: coat };
+      shader.uniforms.uFishEyeCoat = { value: eyeCoat };
+      shader.fragmentShader = 'uniform vec4 uFishCoat, uFishEyeCoat;\n' + shader.fragmentShader.replace(
+        '#include <opaque_fragment>', /* glsl */ `
+          vec4 sheenColorFish = uFishCoat;
+          #ifdef AQUARIUM_BATCHED_FISH
+            if (vFishSurface.w != 0.0) sheenColorFish = vFishSurface.w < 0.0 ? uFishEyeCoat : vec4(0.0);
+          #endif
+          float fishRim = pow2(1.0 - saturate(dot(geometryNormal, geometryViewDir)));
+          outgoingLight += totalSpecular * mix(vec3(sheenColorFish.w), sheenColorFish.rgb, fishRim);
+          #include <opaque_fragment>
+        `,
+      );
+    };
+    return material;
+  }
+
   function skinMaterial(species, photoSet, layers) {
     const photo = photoSet.body;
     const { width, height } = photo;
@@ -172,11 +194,10 @@
         color[j]=r*shade+pearl; color[j+1]=g*shade+pearl; color[j+2]=b*shade+pearl; color[j+3]=255;
       }
     }
-    return new THREE.MeshPhysicalMaterial({
+    return coatedMaterial({
       map:texture(new Uint8Array(color.buffer),width,height,THREE.SRGBColorSpace),
       normalMap:layers.normalMap,normalScale:new THREE.Vector2(1.22,1.22),roughnessMap:layers.roughnessMap,roughness:1,metalness:0,
-      clearcoat:.10,clearcoatRoughness:.36,iridescence:guppy?.13:0,iridescenceIOR:1.28,
-    });
+    }, guppy ? new THREE.Vector4(-.06,.14,.28,.08) : new THREE.Vector4(.035,.045,.05,.08));
   }
 
   function finMaterial(species, kind, photoSet) {
@@ -252,10 +273,9 @@
     const geometry=new THREE.SphereGeometry(1,28,16);
     const {position, uv}=geometry.attributes;
     for(let i=0;i<uv.count;i++) uv.setXY(i,(position.getX(i)+1)/2,(position.getY(i)+1)/2);
-    const material=new THREE.MeshPhysicalMaterial({
-      map:texture(pixels,image.width,image.height,THREE.SRGBColorSpace), roughness:.24,
-      clearcoat:.6,clearcoatRoughness:.14,
-    });
+    const material=coatedMaterial({
+      map:texture(pixels,image.width,image.height,THREE.SRGBColorSpace), roughness:.19,
+    }, eyeCoat);
     return {geometry,material};
   }
 

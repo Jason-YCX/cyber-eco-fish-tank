@@ -190,7 +190,8 @@ function createFishMotion({ bounds, waterLevel, groundHeight, stone, stones, fis
       const fraction = random(swimmer);
       let y;
       if (swimmer.species === 'pandaCory') y = floor + .001 + .0025 * fraction;
-      else if (swimmer.species === 'guppy') y = floor + (swimmer.ceiling - floor) * (.50 + .42 * fraction);
+      else if (swimmer.layer === 'bottom') y = floor + .003 + .018 * fraction;
+      else if (swimmer.species === 'guppy' || swimmer.layer === 'top') y = floor + (swimmer.ceiling - floor) * (.50 + .42 * fraction);
       else y = floor + .012 + (swimmer.ceiling - floor - .012) * (.18 + .68 * fraction);
       if (floor >= swimmer.ceiling || !clearOfStone(swimmer, rock, x, y, z) ||
           Math.hypot(x - swimmer.x, z - swimmer.z) < 0.08) continue;
@@ -487,13 +488,13 @@ function createFishMotion({ bounds, waterLevel, groundHeight, stone, stones, fis
     swimmer.phase = (swimmer.phase + beat * 2 * Math.PI * dt) % (2 * Math.PI);
   }
 
-  function addFish({ species = 'cardinal', length, height = length * 0.34, speed, seed }, position, rock = readStones()) {
+  function addFish({ species = 'cardinal', length, height = length * 0.34, speed, seed, layer }, position, rock = readStones()) {
     const index = fish.length;
     const bodyRadius = length * 0.53;
     const verticalPad = height * 0.5 + Math.sin(pitchLimit) * bodyRadius + 0.003;
     const hull = makeHull(length, height);
     const swimmer = {
-      species, length, height, bodyRadius, verticalPad, glassVisit: null, resting: false,
+      species, layer, length, height, bodyRadius, verticalPad, glassVisit: null, resting: false,
       hull, hullReach: Math.max(...hull.map(({ offset, radius }) => Math.abs(offset) + radius)) + 0.001,
       wallPad: bodyRadius + 0.004,
       stonePad: Math.hypot(bodyRadius, verticalPad) + 0.003,

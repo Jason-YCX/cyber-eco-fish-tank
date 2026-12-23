@@ -117,11 +117,10 @@
     prepared.add(material);
     const beforeCompile = material.onBeforeCompile;
     const programKey = material.customProgramCacheKey;
-    const grain = material.userData.roomGrain;
-    if (grain) material.defines = { ...material.defines, ROOM_GRAIN: 1 };
     material.onBeforeCompile = function (shader, renderer) {
       beforeCompile.call(this, shader, renderer);
       Object.assign(shader.uniforms, uniforms);
+      const grain = this.defines?.ROOM_GRAIN && this.userData.roomGrain;
       if (grain) {
         shader.uniforms.uRoomGrain = { value: grain.map };
         shader.uniforms.uRoomGrainScale = { value: new THREE.Vector2(grain.period, grain.strength) };
@@ -158,7 +157,7 @@
     material.needsUpdate = true;
   }
 
-  window.prepareRoomDaylight = function (room, env) {
+  window.prepareRoomDaylight = function (room, env, quality) {
     const { width, depth, lampLength, lampHeight, lampZ, rightWall } = window.AQUARIUM_LAYOUT;
     const cabinet = room.getObjectByName('AquariumCabinet');
     const cabinetMin = new THREE.Vector3();
@@ -186,14 +185,28 @@
       uDayWindowX: { value: rightWall },
     };
     const sky = { uDaySky: env.uDaySky, uDaySkyTint: env.uDaySkyTint };
+    const grainMaterials = new Set();
     room.traverse((object) => {
       if (!object.isMesh) return;
       const materials = Array.isArray(object.material) ? object.material : [object.material];
       for (const material of materials) {
         if (!material?.isMeshBasicMaterial) continue;
-        if (roomMaterials.has(material.name)) lightMaterial(material, interior, false);
-        else if (material.name === 'Window sky photograph') lightMaterial(material, sky, true);
+        if (roomMaterials.has(material.name)) {
+          lightMaterial(material, interior, false);
+          if (material.userData.roomGrain) grainMaterials.add(material);
+        } else if (material.name === 'Window sky photograph') lightMaterial(material, sky, true);
       }
     });
+    // Compile out the three samples entirely on low, keeping the scans for live switching.
+    room.userData.updateRoomGrain = () => {
+      const enabled = quality?.roomGrainEnabled !== false;
+      for (const material of grainMaterials) {
+        if (Boolean(material.defines?.ROOM_GRAIN) === enabled) continue;
+        if (enabled) material.defines = { ...material.defines, ROOM_GRAIN: 1 };
+        else delete material.defines.ROOM_GRAIN;
+        material.needsUpdate = true;
+      }
+    };
+    room.userData.updateRoomGrain();
   };
 })();

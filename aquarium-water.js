@@ -42,8 +42,8 @@
   const fragmentShader = /* glsl */ `
     uniform sampler2D uOpaque;
     uniform sampler2D uOpaqueDepth;
-    uniform sampler2D uReflection;
     uniform float uHasOpaqueDepth;
+    uniform float uUseRefractionMap;
     uniform float uRefractionStrength;
     uniform float uReflectionAmount;
     uniform float uTime;
@@ -51,15 +51,74 @@
     uniform vec3 uDaySunColor;
     uniform float uDaySun;
     uniform float uDayLamp;
-    uniform mat4 uReflectionViewProjection;
+    uniform vec3 uDayRoomTint;
+    uniform vec3 uDayLampColor;
     varying vec3 vWorldPosition;
     varying vec4 vScreenPosition;
 
     ${surfaceSlopeGLSL}
 
+    #ifdef PLANAR_REFLECTION
+    uniform sampler2D uReflection;
+    uniform mat4 uReflectionViewProjection;
+
     vec2 reflectionUV(vec3 at) {
       vec4 clip = uReflectionViewProjection * vec4(at, 1.0);
       return clip.xy / max(clip.w, 0.001) * 0.5 + 0.5;
+    }
+    #else
+    uniform vec3 uDaySkyTint;
+    uniform float uDaySky;
+    uniform float uDayWindowX;
+    uniform vec4 uLampFixture;
+    #ifdef ENVMAP_TYPE_CUBE_UV
+    #include <cube_uv_reflection_fragment>
+    uniform sampler2D uRoomRadiance;
+    uniform float uRoomIntensity;
+    #endif
+
+    vec3 roomReflection(vec3 ray) {
+      float ceiling = smoothstep(0.0, 0.74, ray.y);
+      vec3 room = mix(vec3(0.34, 0.32, 0.30), vec3(0.51, 0.52, 0.52), ceiling) * uDayRoomTint;
+      #ifdef ENVMAP_TYPE_CUBE_UV
+      // Sample a single prefiltered level. Limit the baked emitters because the
+      // window and strip below are positioned relative to each water fragment.
+      vec3 radiance = bilinearCubeUV(uRoomRadiance, ray, CUBEUV_MAX_MIP);
+      room = mix(room, min(radiance * (2.1 * uRoomIntensity), vec3(0.60)) * uDayRoomTint, 0.65);
+      #endif
+      // Intersect the same right-hand window and mullions as the room's daylight.
+      if (ray.x > 0.1) {
+        vec2 yz = vWorldPosition.yz + ray.yz * ((uDayWindowX - vWorldPosition.x) / ray.x);
+        vec2 margin = min(yz - vec2(-0.095, -1.79), vec2(1.31, 0.35) - yz);
+        float pane = smoothstep(-0.03, 0.03, min(margin.x, margin.y));
+        pane *= smoothstep(0.012, 0.053, abs(yz.y + 0.72));
+        pane *= smoothstep(0.006, 0.035, min(abs(yz.x - 0.386), abs(yz.x - 0.855)));
+        vec3 sky = mix(vec3(0.97, 0.96, 0.91), vec3(0.50, 0.73, 1.0), smoothstep(0.0, 0.42, ray.y));
+        room = mix(room, sky * uDaySkyTint * uDaySky, pane);
+      }
+      // Project onto the diffuser plane so the nearby light strip has parallax.
+      vec2 hit = vWorldPosition.xz + ray.xz * ((uLampFixture.y - vWorldPosition.y) / max(0.001, ray.y));
+      hit -= vec2(clamp(hit.x, -uLampFixture.x, uLampFixture.x), uLampFixture.z);
+      float strip = 1.0 - smoothstep(-0.009, 0.009, length(hit) - uLampFixture.w);
+      vec3 diffuser = mix(vec3(0.065, 0.083, 0.082) * uDayRoomTint, uDayLampColor * 1.08, uDayLamp);
+      return mix(room, diffuser, strip);
+    }
+    #endif
+
+    vec3 transmittedLight(vec3 perturbation, float cosAngle, out float coverage) {
+      vec2 baseUV = vScreenPosition.xy / vScreenPosition.w * 0.5 + 0.5;
+      vec2 bend = (viewMatrix * vec4(perturbation, 0.0)).xy;
+      vec2 sampleUV = clamp(baseUV + bend * (0.016 + 0.012 * (1.0 - cosAngle))
+        * uRefractionStrength, vec2(0.0), vec2(1.0));
+      if (uHasOpaqueDepth > 0.5) {
+        float waterDepth = vScreenPosition.z / vScreenPosition.w * 0.5 + 0.5;
+        float sceneDepth = texture2D(uOpaqueDepth, sampleUV).r;
+        sampleUV = mix(baseUV, sampleUV, smoothstep(-0.00025, 0.00025, sceneDepth - waterDepth));
+      }
+      // Small ripples should not obscure the full-resolution view below the surface.
+      float displacement = length((sampleUV - baseUV) * vec2(textureSize(uOpaque, 0)));
+      coverage = 0.08 + 0.84 * smoothstep(0.25, 1.65, displacement);
+      return texture2D(uOpaque, sampleUV).rgb;
     }
 
     void main() {
@@ -72,66 +131,88 @@
       }
       vec3 view = normalize(cameraPosition - vWorldPosition);
       float cosAngle = clamp(dot(normal, view), 0.0, 1.0);
-      vec2 baseUV = vScreenPosition.xy / vScreenPosition.w * 0.5 + 0.5;
-      vec2 bend = (viewMatrix * vec4(normal - flatNormal, 0.0)).xy;
-      vec2 sampleUV = clamp(baseUV + bend * (0.016 + 0.012 * (1.0 - cosAngle))
-        * uRefractionStrength, vec2(0.0), vec2(1.0));
-      if (uHasOpaqueDepth > 0.5) {
-        float waterDepth = vScreenPosition.z / vScreenPosition.w * 0.5 + 0.5;
-        float sceneDepth = texture2D(uOpaqueDepth, sampleUV).r;
-        sampleUV = mix(baseUV, sampleUV, smoothstep(-0.00025, 0.00025, sceneDepth - waterDepth));
+      float alpha = 1.0;
+      vec3 color;
+      if (uUseRefractionMap > 0.5) {
+        color = transmittedLight(normal - flatNormal, cosAngle, alpha);
+        color *= alpha;
+      } else {
+        // Let the main framebuffer supply transmission. Only tint and glints cover it.
+        alpha = 0.04 + 0.14 * length(slope);
+        color = alpha * vec3(0.18, 0.35, 0.37) * (uDayRoomTint + 0.38 * uDayLampColor * uDayLamp);
       }
-      vec3 transmitted = texture2D(uOpaque, sampleUV).rgb;
-      vec3 color = transmitted;
       if (uReflectionAmount > 0.0) {
+        vec3 ray = reflect(-view, normal);
+        float weight = (0.0204 + 0.9796 * pow(1.0 - cosAngle, 5.0)) * uReflectionAmount;
+        #ifdef PLANAR_REFLECTION
         vec2 center = reflectionUV(vWorldPosition);
-        vec2 disturbed = reflectionUV(vWorldPosition + 0.40 * reflect(-view, normal));
+        vec2 disturbed = reflectionUV(vWorldPosition + 0.40 * ray);
         vec2 reflectedUV = center + clamp(disturbed - center, vec2(-0.017), vec2(0.017));
         float border = min(min(reflectedUV.x, reflectedUV.y), 1.0 - max(reflectedUV.x, reflectedUV.y));
-        float fresnel = 0.0204 + 0.9796 * pow(1.0 - cosAngle, 5.0);
+        weight *= smoothstep(0.0, 0.014, border);
         vec3 reflected = texture2D(uReflection, clamp(reflectedUV, vec2(0.001), vec2(0.999))).rgb;
+        #else
+        vec3 reflected = roomReflection(ray);
+        #endif
         float reflectionLuma = dot(reflected, vec3(0.2126, 0.7152, 0.0722));
         // Limit the bright lamp streak so fish remain readable below it.
         reflected /= 1.0 + 0.45 * uDayLamp * reflectionLuma;
-        color = mix(transmitted, reflected, fresnel * smoothstep(0.0, 0.014, border) * uReflectionAmount);
+        color = mix(color, reflected, weight);
+        alpha = mix(alpha, 1.0, weight);
       }
       if (gl_FrontFacing && uDaySun > 0.0 && dot(normal, -uDaySunDirection) > 0.0) {
         vec3 halfway = normalize(view - uDaySunDirection);
-        float glint = pow(max(0.0, dot(normal, halfway)), 480.0);
-        color += uDaySunColor * glint * (0.44 * uDaySun);
+        float glint = pow(max(0.0, dot(normal, halfway)), 480.0) * (0.44 * uDaySun);
+        color += uDaySunColor * glint;
+        alpha = mix(alpha, 1.0, glint);
       }
-      gl_FragColor = vec4(color, 1.0);
+      gl_FragColor = vec4(color / alpha, alpha);
       #include <colorspace_fragment>
     }
   `;
 
   window.createAquariumWater = function ({
     scene, width, depth, waterLevel, sceneColor, sceneDepth, lighting, refractionStrength = { value: 1 },
+    useRefractionMap = { value: 1 }, reflectionMode = 'ibl', ibl,
   }) {
-    const reflection = new THREE.WebGLRenderTarget(1, 1, {
-      minFilter: THREE.LinearFilter,
-      magFilter: THREE.LinearFilter,
-      colorSpace: THREE.LinearSRGBColorSpace,
-      depthBuffer: true,
-    });
-    reflection.texture.name = 'Aquarium water reflection';
-    const reflectedCamera = new THREE.PerspectiveCamera();
+    const planar = reflectionMode === 'planar';
+    const { lampLength, lampHeight, lampZ, lampDepth, rightWall } = window.AQUARIUM_LAYOUT;
+    const radius = lampDepth / 2;
     const uniforms = {
       uOpaque: { value: sceneColor },
       uOpaqueDepth: { value: sceneDepth || null },
       uHasOpaqueDepth: { value: sceneDepth ? 1 : 0 },
-      uReflection: { value: reflection.texture },
       uReflectionAmount: { value: 0 },
-      uReflectionViewProjection: { value: new THREE.Matrix4() },
+      uUseRefractionMap: useRefractionMap,
       uRefractionStrength: refractionStrength,
       uDaySunDirection: lighting.uDaySunDirection,
       uDaySunColor: lighting.uDaySunColor,
       uDaySun: lighting.uDaySun,
       uDayLamp: lighting.uDayLamp,
+      uDayLampColor: lighting.uDayLampColor,
+      uDayRoomTint: lighting.uDayRoomTint,
+      uDaySkyTint: lighting.uDaySkyTint,
+      uDaySky: lighting.uDaySky,
+      uDayWindowX: { value: rightWall },
+      uLampFixture: { value: new THREE.Vector4(lampLength / 2 - 0.010 - radius, lampHeight, lampZ, radius) },
       uTime: { value: 0 },
     };
+    const defines = {};
+    if (planar) {
+      defines.PLANAR_REFLECTION = 1;
+    } else if (ibl?.texture) {
+      // ShaderMaterial needs the CubeUV atlas constants that Three normally
+      // provides to MeshStandardMaterial. Use the actual (padded) target size.
+      const { width, height } = ibl.texture.image;
+      defines.ENVMAP_TYPE_CUBE_UV = 1;
+      defines.CUBEUV_TEXEL_WIDTH = 1 / width;
+      defines.CUBEUV_TEXEL_HEIGHT = 1 / height;
+      defines.CUBEUV_MAX_MIP = Math.log2(height / 4).toFixed(1);
+      uniforms.uRoomRadiance = { value: ibl.texture };
+      uniforms.uRoomIntensity = ibl.intensity;
+    }
     const surface = new THREE.Mesh(new THREE.PlaneGeometry(width, depth), new THREE.ShaderMaterial({
-      uniforms, vertexShader, fragmentShader,
+      uniforms, vertexShader, fragmentShader, defines,
       side: THREE.DoubleSide, transparent: true, depthWrite: false, forceSinglePass: true, toneMapped: false,
     }));
     surface.name = 'AquariumWaterSurface';
@@ -141,12 +222,7 @@
     scene.add(surface);
 
     const cameraPosition = new THREE.Vector3();
-    const forward = new THREE.Vector3();
-    const clipPlane = new THREE.Plane();
-    const clip = new THREE.Vector4();
-    const farCorner = new THREE.Vector4();
-    const drawSize = new THREE.Vector2();
-    let hasReflection = false;
+    let hasReflection = !planar;
 
     function visibilityAt(height) {
       return THREE.MathUtils.smoothstep(height - waterLevel, 0.003, 0.040);
@@ -157,6 +233,25 @@
       camera.getWorldPosition(cameraPosition);
       uniforms.uReflectionAmount.value = hasReflection ? visibilityAt(cameraPosition.y) : 0;
     }
+
+    const water = { surface, update, time: uniforms.uTime, surfaceSlopeGLSL };
+    if (!planar) return { ...water, renderReflection: () => false };
+
+    const reflection = new THREE.WebGLRenderTarget(1, 1, {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      colorSpace: THREE.LinearSRGBColorSpace,
+      depthBuffer: true,
+    });
+    reflection.texture.name = 'Aquarium water reflection';
+    uniforms.uReflection = { value: reflection.texture };
+    uniforms.uReflectionViewProjection = { value: new THREE.Matrix4() };
+    const reflectedCamera = new THREE.PerspectiveCamera();
+    const forward = new THREE.Vector3();
+    const clipPlane = new THREE.Plane();
+    const clip = new THREE.Vector4();
+    const farCorner = new THREE.Vector4();
+    const drawSize = new THREE.Vector2();
 
     function setReflectionView(camera) {
       camera.getWorldPosition(cameraPosition);
@@ -229,6 +324,6 @@
       return true;
     }
 
-    return { surface, update, renderReflection, time: uniforms.uTime, surfaceSlopeGLSL };
+    return { ...water, renderReflection };
   };
 })();
