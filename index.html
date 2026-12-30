@@ -49,6 +49,7 @@
     <script defer src="scene.js"></script>
     <script defer src="placement.js"></script>
     <script defer src="stock-preview.js"></script>
+    <script defer src="aquarium-cast.js"></script>
     <script defer src="main.js"></script>
   </head>
   <body>
@@ -61,6 +62,12 @@
         <aside id="tool-menu" class="tool-menu" aria-labelledby="drawer-title" hidden>
           <header class="drawer-header">
             <h2 id="drawer-title">物品抽屉</h2>
+            <button id="cast-toggle" type="button" aria-label="投屏到电视" title="投屏到电视" aria-haspopup="dialog" aria-controls="cast-panel">
+              <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+                <path d="M2 8V5a1 1 0 0 1 1-1h18a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-7M2 11a9 9 0 0 1 9 9M2 15a5 5 0 0 1 5 5"/>
+                <circle cx="2.5" cy="19.5" r="1.4" fill="currentColor" stroke="none"/>
+              </svg>
+            </button>
             <button id="drawer-close" class="drawer-close" type="button" aria-label="收起物品抽屉" title="收起抽屉"></button>
           </header>
           <div class="drawer-tabs" role="group" aria-label="物品分类">
@@ -98,6 +105,25 @@
             </section>
           </footer>
         </aside>
+        <dialog id="cast-panel" aria-labelledby="cast-title">
+          <form method="dialog" class="drawer-header">
+            <h2 id="cast-title">投屏到电视</h2>
+            <button class="drawer-close" aria-label="关闭投屏面板"></button>
+          </form>
+          <div class="cast-body">
+            <p>电视版会打开默认鱼缸，独立播放，不同步本机的布置和操作。</p>
+            <button type="button" class="drawer-utility" id="cast-start" hidden>选择屏幕</button>
+            <p id="cast-help"></p>
+            <textarea id="cast-url" aria-label="电视版网址" rows="2" readonly hidden></textarea>
+            <div class="cast-actions">
+              <button type="button" class="drawer-utility" id="cast-share" hidden>分享网址</button>
+              <button type="button" class="drawer-utility" id="cast-copy" hidden>复制网址</button>
+              <button type="button" class="drawer-utility" id="cast-view">本机观赏</button>
+            </div>
+            <p id="cast-status" role="status"></p>
+            <p class="cast-tip">观赏时轻点画面或按遥控器确认键，可恢复右上角的抽屉。</p>
+          </div>
+        </dialog>
         <div class="tank-mode" id="tank-mode" hidden>
           <span id="mode-hint"></span>
           <button id="mode-done" type="button">完成</button>

@@ -54,6 +54,7 @@ async function startAquarium(canvas, toolToggle, toolMenu) {
   const stockGrid = document.querySelector('#stock-grid');
   const stockStatus = document.querySelector('#stock-status');
   const drawerClose = document.querySelector('#drawer-close');
+  const castPanel = document.querySelector('#cast-panel');
   const modeBar = document.querySelector('#tank-mode');
   const modeHint = document.querySelector('#mode-hint');
   const modeHints = { feed: '点击水面喂食', plant: '拖动水草调整位置', stone: '拖动石头调整位置', sand: '上下拖动底床塑形' };
@@ -333,6 +334,13 @@ async function startAquarium(canvas, toolToggle, toolMenu) {
     gesture.distance = distance;
   }
 
+  function enterView() {
+    setMenuOpen(false);
+    toolToggle.hidden = true;
+  }
+
+  setupAquariumCast(enterView);
+  toolToggle.hidden = previewParams.get('tv') === '1';
   toolToggle.addEventListener('click', () => setMenuOpen(true));
   drawerClose.addEventListener('click', () => {
     setMenuOpen(false, editOnClose);
@@ -417,6 +425,13 @@ async function startAquarium(canvas, toolToggle, toolMenu) {
     });
   }
   document.addEventListener('keydown', (event) => {
+    if (castPanel.open) return;
+    if (toolToggle.hidden && ['Enter', 'Escape', ' '].includes(event.key)) {
+      event.preventDefault();
+      toolToggle.hidden = false;
+      toolToggle.focus({ preventScroll: true });
+      return;
+    }
     if (event.key !== 'Escape' || (toolMenu.hidden && !activeTool)) return;
     if (toolMenu.hidden) setCanvasTool(null);
     else setMenuOpen(false);
@@ -508,6 +523,7 @@ async function startAquarium(canvas, toolToggle, toolMenu) {
       const current = trackDrag(event);
       if (!gesture.dragged) {
         endDrag(false);
+        toolToggle.hidden = false;
         if (activeTool === 'feed') tank.feedAt(screenPoint(current, pointer));
         return;
       }
@@ -573,7 +589,6 @@ async function showAquarium() {
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     await startAquarium(canvas, toolToggle, document.querySelector('#tool-menu'));
     canvas.removeAttribute('inert');
-    toolToggle.hidden = false;
     loading.classList.add('is-ready');
     loading.setAttribute('aria-hidden', 'true');
     if (new URLSearchParams(window.location.search).get('preview') === 'drawer') toolToggle.click();
