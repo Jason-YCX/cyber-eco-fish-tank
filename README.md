@@ -76,6 +76,12 @@ node tools/pack_asset.mjs fish.glb --kind fish --id amber --label 琥珀鱼 --le
 
 安装 Node.js 后，可在仓库根目录运行 `node tools/check_tiger_leaf.cjs`，复核三种虎纹苦草网格的叶缘配准。
 
+### 首屏与 Pages 更新
+
+首屏使用原始石头网格和小贴图。进入鱼缸后，逐张替换为原始贴图并加载客厅。GitHub Pages 上的 Service Worker 按文件内容版本缓存资源，浏览器禁用缓存时仍可直接加载。
+
+修改脚本、样式、素材清单或石头素材后，发布前运行 `npm run build:startup`，将更新的 `index.html` 和 `assets/stone/first-view.js` 随源码一起提交。运行 `npm run build:startup -- --check` 可检查是否遗漏更新。
+
 ## 素材来源
 
 第三方素材的署名、许可及加工说明以各目录的记录为准。

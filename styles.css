@@ -594,8 +594,7 @@ body {
   pointer-events: none;
 }
 
-.tank-loading.is-ready .tank-loading-bubbles span,
-.tank-loading.is-ready .tank-loading-progress::after {
+.tank-loading.is-ready .tank-loading-bubbles span {
   animation-play-state: paused;
 }
 
@@ -619,8 +618,8 @@ body {
 }
 
 .tank-loading-progress {
-  width: 84px;
-  height: 2px;
+  width: min(200px, 65vw);
+  height: 3px;
   overflow: hidden;
   border-radius: 2px;
   background: #e2f1d735;
@@ -628,11 +627,13 @@ body {
 
 .tank-loading-progress::after {
   display: block;
-  width: 44%;
+  width: 100%;
   height: 100%;
-  background: linear-gradient(90deg, transparent, #dfedd4, transparent);
+  background: #dfedd4;
+  transform: scaleX(var(--progress, 0));
+  transform-origin: left;
   content: "";
-  animation: tank-loading-sweep 1.8s ease-in-out infinite;
+  transition: transform .18s ease;
 }
 
 .tank-loading-bubbles {
@@ -667,11 +668,6 @@ body {
 .tank-loading-bubbles span:nth-child(5) { --size: 8px; --offset: 16px; --duration: 6.4s; --delay: -1.8s; }
 .tank-loading-bubbles span:nth-child(6) { --size: 4px; --offset: 4px; --duration: 7.5s; --delay: -4.5s; }
 .tank-loading-bubbles span:nth-child(7) { --size: 5px; --offset: -4px; --duration: 5.8s; --delay: -2.9s; }
-
-@keyframes tank-loading-sweep {
-  from { transform: translateX(-100%); }
-  to { transform: translateX(228%); }
-}
 
 @keyframes tank-loading-rise {
   0% { opacity: 0; transform: translate3d(0, 0, 0) scale(.78, .92); }
@@ -711,7 +707,7 @@ body {
   }
 
   .tank-loading-progress::after {
-    animation: none;
+    transition: none;
   }
 }
 

@@ -3,6 +3,7 @@
   "private": true,
   "scripts": {
     "build:loaders": "node tools/build_loaders.mjs",
+    "build:startup": "node tools/build_startup.mjs",
     "pack": "node tools/pack_asset.mjs"
   },
   "devDependencies": {

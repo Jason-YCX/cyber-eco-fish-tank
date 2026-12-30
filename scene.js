@@ -412,6 +412,8 @@
     const sunlight = lighting.uDaySunDirection.value;
     scene.background = daylight.background;
     let livingRoom = null;
+    let loadingRoom = false;
+    let opening = true;
     let finishRoomWarmup;
     const { key, updateLights } = addLights(scene, addTank(scene), lighting, ibl);
     const opticalSurfaces = new THREE.Group();
@@ -745,7 +747,7 @@
     function resize() {
       const rect = canvas.getBoundingClientRect();
       if (rect.width < 1 || rect.height < 1) return;
-      const baseDpr = Math.min(window.devicePixelRatio || 1, quality.maxPixelRatio);
+      const baseDpr = Math.min(window.devicePixelRatio || 1, opening ? 1 : quality.maxPixelRatio);
       const pixelRatio = Math.max(0.75, baseDpr * quality.drsScale);
       if (renderer.getPixelRatio() !== pixelRatio) renderer.setPixelRatio(pixelRatio);
       if (rect.width !== canvasWidth || rect.height !== canvasHeight) {
@@ -830,7 +832,6 @@
     }
 
     function render(timeSeconds = 0, frameSeconds = 0) {
-      if (!livingRoom) return;
       const hour = daylight.update(timeSeconds);
       updateLights();
       const difference = Math.abs(hour - lastLightingHour);
@@ -840,7 +841,7 @@
         lastLightingHour = hour;
         lastLightingRefresh = timeSeconds;
       }
-      livingRoom.userData.updateBreeze?.(timeSeconds);
+      livingRoom?.userData.updateBreeze?.(timeSeconds);
       // Editing uses the same unwarped positions as the picking rays.
       refractionStrength.value = canvas.dataset?.tool ? 0 : 1;
       water.update(timeSeconds, camera);
@@ -884,17 +885,33 @@
     applyQuality();
     scene.updateMatrixWorld(true);
 
-    const ready = Promise.all([window.loadAquariumLivingRoomModel(), ...decor.items.map(item => item.ready)]).then(([model]) => {
-      if (!model) throw new Error('缺少客厅素材');
-      prepareRoomDaylight(model, lighting, quality);
-      finishRoomWarmup = batchAquariumRoom(model, reflectionMode === 'planar' ? null : camera);
-      model.userData.updateView(camera.position);
-      scene.add(model);
-      livingRoom = model;
-    });
+    const ready = Promise.all(decor.items.map(item => item.ready));
+
+    async function loadDetails() {
+      if (opening) {
+        opening = false;
+        resize();
+      }
+      upgradeAquariumStones();
+      if (livingRoom || loadingRoom) return;
+      loadingRoom = true;
+      try {
+        const model = await window.loadAquariumLivingRoomModel();
+        if (!model) throw new Error('缺少客厅素材');
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        prepareRoomDaylight(model, lighting, quality);
+        finishRoomWarmup = batchAquariumRoom(model, reflectionMode === 'planar' ? null : camera);
+        model.userData.updateView(camera.position);
+        scene.add(model);
+        livingRoom = model;
+        refreshLighting();
+      } finally {
+        loadingRoom = false;
+      }
+    }
 
     return {
-      ready, renderer, quality, frameStats, scene, camera, sand, decor, marker, bounds, sandBrushRadius, resize, frameFront, orbit, zoom, render,
+      ready, loadDetails, renderer, quality, frameStats, scene, camera, sand, decor, marker, bounds, sandBrushRadius, resize, frameFront, orbit, zoom, render,
       stone: originalStone?.object, plant: originalPlant?.object, plantPick: originalPlant?.plantPick,
       plantBounds: originalPlant?.plantBounds, plantRadius: originalPlant?.rootRadius, start: originalPlant?.object.position.clone(),
       stoneFootprint: originalStone?.footprint, stoneGroundOffset: .017,

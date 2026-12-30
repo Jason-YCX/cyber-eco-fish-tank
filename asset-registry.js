@@ -47,7 +47,10 @@
     catalog = window.AQUARIUM_BUILTINS;
     if (http) {
       try {
-        const response = await fetch('assets/catalog/catalog.json', { cache: 'no-cache' });
+        const path = 'assets/catalog/catalog.json';
+        const response = location.hostname.endsWith('.github.io')
+          ? await fetch(aquariumAssetURL(path))
+          : await fetch(path, { cache: 'no-cache' });
         if (!response.ok) throw new Error('HTTP ' + response.status);
         catalog = validate(await response.json());
       } catch (error) {
@@ -67,7 +70,17 @@
   }
 
   function loadGLB(url) {
-    return once(localPath(url), () => loader.loadAsync(url));
+    return once(localPath(url), () => loader.loadAsync(aquariumAssetURL(url)));
+  }
+
+  function loadScript(src) {
+    return once(localPath(src), () => new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.onload = resolve;
+      script.onerror = () => reject(new Error('素材载入失败 ' + src));
+      script.src = aquariumAssetURL(src);
+      document.head.append(script);
+    }));
   }
 
   function get(kind, id) {
@@ -79,15 +92,8 @@
     if (!entry) throw new Error('未知素材 ' + id);
     // Only run the project's built-in scripts, never a script from an imported model.
     const builtin = window.AQUARIUM_BUILTINS[section(kind)].find(item => item.id === (entry.base || id));
-    for (const src of builtin?.scripts || []) {
-      await once(src, () => new Promise((resolve, reject) => {
-        const script = document.createElement('script');
-        script.onload = resolve;
-        script.onerror = () => reject(new Error('素材载入失败 ' + src));
-        script.src = localPath(src);
-        document.head.append(script);
-      }));
-    }
+    if (kind === 'stone' && id === 'tripoOhko') await loadScript('assets/stone/tripo/ohko-runtime.js');
+    for (const src of builtin?.scripts || []) await loadScript(src);
     if (entry.source === 'glb' && !models.has(entry)) {
       const gltf = await loadGLB(entry.model);
       models.set(entry, gltf.scene);
@@ -98,5 +104,6 @@
     return models.get(get(kind, id)).clone(true);
   }
 
-  window.aquariumAssets = { init, setRenderer, get, ensure, model, loadGLB };
+  // Resolve the catalog in parallel with the remaining deferred scripts.
+  window.aquariumAssets = { ready: init(), setRenderer, get, ensure, model, loadGLB, loadScript };
 })();

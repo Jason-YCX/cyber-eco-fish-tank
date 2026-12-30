@@ -81,15 +81,65 @@
     return material;
   }
 
-  async function loadTexture(encoded, colorSpace = THREE.NoColorSpace, format = 'jpeg') {
+  const upgrades = new Set();
+  let started = false;
+  let remainingWork = Promise.resolve();
+
+  async function decodeImage(encoded, format) {
     const url = `data:image/${format};base64,${encoded}`;
-    const texture = typeof createImageBitmap === 'function'
-      ? new THREE.Texture(await new THREE.ImageBitmapLoader().loadAsync(url))
-      : await new THREE.TextureLoader().loadAsync(url);
+    return typeof createImageBitmap === 'function'
+      ? new THREE.ImageBitmapLoader().loadAsync(url)
+      : new THREE.ImageLoader().loadAsync(url);
+  }
+
+  // Reuse the same texture and material objects, including drawer references.
+  // Yield between maps so multiple decodes/uploads never land on the same frame.
+  function schedule(upgrade) {
+    if (upgrade.pending) return;
+    upgrade.pending = true;
+    const { descriptor, texture, format } = upgrade;
+    aquariumAssets.loadScript(descriptor.pack).then(() => {
+      remainingWork = remainingWork.then(async () => {
+        const original = descriptor.field.reduce((value, key) => value[key], window);
+        if (typeof original !== 'string') throw new Error('高清贴图缺失');
+        const image = await decodeImage(original, format);
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        const preview = texture.image;
+        texture.dispose();
+        texture.image = image;
+        texture.needsUpdate = true;
+        preview.close?.();
+        upgrades.delete(upgrade);
+        if (!upgrades.size) window.dispatchEvent(new Event('aquarium-stones-ready'));
+      }).catch(failed);
+    }, failed);
+
+    function failed(error) {
+      upgrade.pending = false;
+      console.warn('暂时保留石头预览贴图', descriptor.field.join('.'), error);
+      if (!upgrade.retried) {
+        upgrade.retried = true;
+        setTimeout(() => { if (upgrades.has(upgrade)) schedule(upgrade); }, 5000);
+      }
+    }
+  }
+
+  window.upgradeAquariumStones = function () {
+    started = true;
+    for (const upgrade of upgrades) schedule(upgrade);
+  };
+
+  async function loadTexture(encoded, colorSpace = THREE.NoColorSpace, format = 'jpeg') {
+    const texture = new THREE.Texture(await decodeImage(encoded.preview || encoded, format));
     texture.flipY = false;
     texture.colorSpace = colorSpace;
     texture.anisotropy = 8;
     texture.needsUpdate = true;
+    if (encoded.preview) {
+      const upgrade = { descriptor: encoded, texture, format };
+      upgrades.add(upgrade);
+      if (started) schedule(upgrade);
+    }
     return texture;
   }
 

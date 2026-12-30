@@ -329,7 +329,17 @@
       }
     }
 
+    function redrawStones() {
+      for (const card of cards.values()) {
+        if (card.category !== 'stone' || !card.asset) continue;
+        card.lastDraw = null;
+        schedule(card);
+      }
+    }
+    window.addEventListener('aquarium-stones-ready', redrawStones);
+
     function destroy() {
+      window.removeEventListener('aquarium-stones-ready', redrawStones);
       hide();
       disposed = true;
       cache.clear();

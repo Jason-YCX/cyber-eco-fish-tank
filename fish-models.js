@@ -32,7 +32,7 @@
     const load = urls => Promise.all(urls.map(url => loader.loadAsync(url)));
     if (window.location.protocol !== 'file:') {
       try {
-        skinMaps = await load(['assets/fish/cardinal-color.webp', 'assets/fish/cardinal-surface.webp']);
+        skinMaps = await load(['assets/fish/cardinal-color.webp', 'assets/fish/cardinal-surface.webp'].map(aquariumAssetURL));
       } catch {
         // A static host may not serve WebP. Use the same local fallback as file://.
       }

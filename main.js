@@ -43,10 +43,13 @@ async function startAquarium(canvas, toolToggle, toolMenu) {
   const preview = previewParams.get('preview');
   const ecosystem = preview === 'ecosystem' || (preview === null && !previewParams.has('substrate'));
   const perf = previewParams.get('perf') === '1';
-  const [catalog] = await Promise.all([aquariumAssets.init(), loadAquariumFishSkin()]);
+  const [catalog] = await Promise.all([aquariumAssets.ready, loadAquariumFishSkin()]);
   if (!ecosystem) await aquariumAssets.ensure('stone', 'original');
+  aquariumProgress('布置鱼缸');
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   const tank = createAquariumScene(canvas, { ecosystem, perf });
   await tank.ready;
+  aquariumProgress('绘制鱼群');
   tank.resize();
   const { camera, setMarker } = tank;
   const placement = createAquariumPlacement(tank);
@@ -95,6 +98,7 @@ async function startAquarium(canvas, toolToggle, toolMenu) {
     tank.frameFront(ecosystem ? 0 : 9);
   }
   tank.render();
+  aquariumProgress('鱼缸就绪');
   const samplePerf = perf ? createPerfMonitor(tank) : null;
 
   function syncQualityButtons() {
@@ -553,7 +557,26 @@ async function startAquarium(canvas, toolToggle, toolMenu) {
   observer.observe(canvas);
   document.addEventListener('visibilitychange', () => { previousFrameTime = null; });
 
+  let retriedRoom = false;
+  function details() {
+    tank.loadDetails().catch(error => {
+      console.warn('客厅尚未载入', error);
+      if (!retriedRoom) {
+        retriedRoom = true;
+        setTimeout(details, 5000);
+      }
+    });
+  }
+
+  let firstFrame = true;
   function frame(time) {
+    // The initial tank has painted. Restore DPR before drawing this frame,
+    // since resizing the WebGL buffer after drawing would briefly clear it.
+    if (firstFrame) {
+      firstFrame = false;
+      details();
+      window.addEventListener('online', details);
+    }
     const frameSeconds = previousFrameTime === null ? 0 : Math.max(0, (time - previousFrameTime) * 0.001);
     previousFrameTime = time;
     if (gesture?.kind === 'pinch') {
