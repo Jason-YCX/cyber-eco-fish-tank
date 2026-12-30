@@ -668,11 +668,18 @@
         maxRadius = orbitRadius * 1.7;
       }
       camera.position.copy(target).addScaledVector(cameraDirection, orbitRadius);
-      const wideView = THREE.MathUtils.smoothstep(orbitRadius, 0.95, 2.65);
+      const wideView = ecosystem ? 0 : THREE.MathUtils.smoothstep(orbitRadius, 0.95, 2.65);
       const windowOffset = camera.aspect >= 1.25 ? 0.13 * wideView * Math.max(0, Math.cos(azimuth)) : 0;
       camera.lookAt(target.x + windowOffset, target.y - 0.18 * wideView, target.z);
       camera.updateMatrixWorld();
-      if (fitOpeningView) {
+      if (fitOpeningView && ecosystem) {
+        // Cover the viewport with the front pane, cropping equally on opposite edges.
+        const visibleHeight = Math.min(height - 2 * glassInset, (width - 2 * glassInset) / camera.aspect);
+        const paneDistance = orbitRadius - depth / 2;
+        const projectedHeight = 2 * paneDistance * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+        viewRadius = orbitRadius * visibleHeight / projectedHeight;
+        viewCenter.set(0, 0);
+      } else if (fitOpeningView) {
         camera.clearViewOffset();
         const frame = new THREE.Box2();
         for (const x of [-width / 2, width / 2]) {

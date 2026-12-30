@@ -92,8 +92,7 @@ async function startAquarium(canvas, toolToggle, toolMenu) {
     if (lightPreview) tank.setLightingHour(12);
     else setCanvasTool('sand');
   } else {
-    tank.frameFront(ecosystem ? 15 : 9);
-    if (preview === 'ecosystem') tank.setLightingHour(11);
+    tank.frameFront(ecosystem ? 0 : 9);
   }
   tank.render();
   const samplePerf = perf ? createPerfMonitor(tank) : null;

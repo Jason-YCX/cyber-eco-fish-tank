@@ -59,8 +59,8 @@
     const background = new THREE.Color();
     const nightBackground = new THREE.Color('#080d16');
     const dayBackground = new THREE.Color('#434a54');
-    let mode = 'local';
-    let hour = localHour();
+    let mode = 'manual';
+    let hour = 21;
     let previewStart = null;
     let previewHour = hour;
 
